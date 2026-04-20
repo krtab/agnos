@@ -176,8 +176,10 @@ private_key_path = "priv_key.pem"
 
 ### 3. Certificates
 
-For each account, several certificates can be ordered. Each certificate can cover multiple domains. On disk, a certificate is represented by two files: the full certificate chain, and the private key of the certificate (different from the account private key). This certificate private key is regenerated on each certificate renewal by default but if one is already present on disk, it can be reused by setting the `reuse_private_key` option to true
+For each account, several certificates can be ordered. Each certificate can cover multiple domains. On disk, a certificate is represented by two files: the full certificate chain, and the private key of the certificate (different from the account private key). This certificate private key is regenerated on each certificate renewal by default but if one is already present on disk, it can be reused by setting the `reuse_private_key` option to true.
 In the configuration file, `accounts.certificates` is a TOML [array of tables](https://toml.io/en/v1.0.0#array-of-tables) meaning that several certificates can be attached to one account by writing them one after the other.
+
+The type of private key generated for the certificate can be configured via the `key_type` option. Accepted values are `ecdsa_p256` (default), `ecdsa_p384`, `rsa_2048`, `rsa_3072`, and `rsa_4096`. If the existing certificate (or the private key to be reused) is not of the configured type, agnos renews the certificate right away with a freshly generated key of the right type, even if the certificate is not about to expire. Likewise, the certificate is renewed if its private key is missing from disk or does not match it.
 
 ```toml
 # A first certificate ordered for that account.
@@ -190,7 +192,10 @@ key_output_file = "cert_key_A.pem"
 renewal_days_advance = 30
 # Regenerate a private key for the certificate on each renewal
 # (this is the default value and can be omitted).
-reuse_private_key = false 
+reuse_private_key = false
+# Key type for the certificate (default: ecdsa_p256).
+# Accepted values: ecdsa_p256, ecdsa_p384, rsa_2048, rsa_3072, rsa_4096
+key_type = "ecdsa_p256"
 
 # A second certificate ordered for that account.
 [[accounts.certificates]]
@@ -242,7 +247,7 @@ _acme-challenge.another.examp.le    NS      agnos-ns.doma.in
 
 `agnos` takes a single command line argument, the path to its configuration file, and a few optional flags: `--no-staging` to use Let's Encrypt production server, `--debug` to display more debug information, `--poll-interval <seconds>` to change how often the ACME server is polled while waiting for it (5 seconds by default), and `--timeout <seconds>` to change how long agnos waits for each step, such as challenge validation or certificate issuance, before giving up (150 seconds by default). Help is available via `agnos --help`.
 
-When running, it checks whether the certificates of the full chain are going to expire in the next 30 days (by default), and only renew them in that case, so it is suitable to be used in a cron job.
+When running, it checks whether the certificates of the full chain are going to expire in the next 30 days (by default), and only renew them in that case (or when their private key must be replaced, see above), so it is suitable to be used in a cron job.
 
 ## Systemd units
 

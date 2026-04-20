@@ -3,7 +3,7 @@ use base64::Engine;
 use futures_util::future::join_all;
 
 use hickory_proto::rr::Name;
-use openssl::pkey::PKey;
+use openssl::pkey::{HasPublic, PKey, PKeyRef, Private};
 use std::collections::HashSet;
 use std::io;
 use std::ops::Deref;
@@ -133,7 +133,40 @@ pub async fn process_config_account(
     Ok(())
 }
 
-async fn chain_is_fresh(config_cert: &config::Certificate) -> anyhow::Result<bool> {
+/// Human readable description of the type of `key`, for log messages.
+fn describe_key<T: HasPublic>(key: &PKeyRef<T>) -> String {
+    match config::CertKeyType::of_key(key) {
+        Some(key_type) => key_type.to_string(),
+        None => format!("unsupported ({:?}, {} bits)", key.id(), key.bits()),
+    }
+}
+
+/// Load the certificate private key at `path`. Returns `None`, after
+/// logging why, if there is none or it cannot be parsed.
+async fn load_key(path: &Path) -> anyhow::Result<Option<PKey<Private>>> {
+    let Some(pem) = try_load(path).await? else {
+        tracing::info!("No certificate private key found at {}.", path.display());
+        return Ok(None);
+    };
+    match PKey::private_key_from_pem(&pem) {
+        Ok(pkey) => Ok(Some(pkey)),
+        Err(e) => {
+            tracing::info!(
+                "Ignoring certificate private key at {}, which could not be parsed ({e}).",
+                path.display()
+            );
+            Ok(None)
+        }
+    }
+}
+
+/// Whether the certificate chain on disk can be kept: it covers all the
+/// domains, does not expire soon, and its key is of the configured type and
+/// is `existing_key`, the certificate private key on disk.
+async fn chain_is_fresh(
+    config_cert: &config::Certificate,
+    existing_key: Option<&PKey<Private>>,
+) -> anyhow::Result<bool> {
     let cert_chain = try_load(&config_cert.fullchain_output_file).await?;
     Ok(match cert_chain {
         None => {
@@ -143,6 +176,13 @@ async fn chain_is_fresh(config_cert: &config::Certificate) -> anyhow::Result<boo
         Some(chain) => {
             tracing::info!("Certificate chain found on disk, checking its validity");
             let chain = openssl::x509::X509::stack_from_pem(&chain)?;
+            // The first certificate of the chain is the leaf, i.e. the one
+            // whose private key is `key_output_file`.
+            let Some(leaf) = chain.first() else {
+                tracing::info!("Certificate chain is empty, renewing it.");
+                return Ok(false);
+            };
+            let leaf_key = leaf.public_key()?;
             let mut need_renewal = false;
             let days = config_cert.renewal_days_advance;
             let today_plus_validity = openssl::asn1::Asn1Time::days_from_now(days)?;
@@ -186,6 +226,19 @@ async fn chain_is_fresh(config_cert: &config::Certificate) -> anyhow::Result<boo
                     d = days
                 );
                 false
+            } else if !config_cert.key_type.matches(&leaf_key) {
+                tracing::info!(
+                    "Certificate key type ({}) does not match configured key_type ({}), renewing it.",
+                    describe_key(&leaf_key),
+                    config_cert.key_type
+                );
+                false
+            } else if !existing_key.is_some_and(|key| key.public_eq(&leaf_key)) {
+                tracing::info!(
+                    "No certificate private key matching the certificate at {}, renewing it.",
+                    config_cert.key_output_file.display()
+                );
+                false
             } else {
                 tracing::info!("No certificate in the chain requires renewal.");
                 true
@@ -215,7 +268,8 @@ pub async fn process_config_certificate(
         "Processing certificate {}",
         &config_cert.fullchain_output_file.display()
     );
-    let go_on = !chain_is_fresh(&config_cert).await?;
+    let existing_key = load_key(&config_cert.key_output_file).await?;
+    let go_on = !chain_is_fresh(&config_cert, existing_key.as_ref()).await?;
     if !go_on {
         return Ok(());
     }
@@ -240,6 +294,10 @@ pub async fn process_config_certificate(
             let span = debug_span!("",domain = %auth.identifier.value, wildcard = auth.wildcard);
             async move {
                 tracing::debug!("Processing authorization {}/{}", n_auth + 1, n_auth_total);
+                if matches!(auth.status, acme2::AuthorizationStatus::Valid) {
+                    tracing::debug!("Authorization already valid, skipping challenge validation.");
+                    return Ok(());
+                }
                 let challenge = auth.get_challenge("dns-01").unwrap();
                 let key = challenge
                     .key_authorization()?
@@ -304,29 +362,28 @@ pub async fn process_config_certificate(
         )
     }
 
-    let (pkey, pkey_pem, loaded_pkey) = {
-        let existing_pkey_pem = if config_cert.reuse_private_key {
-            let loaded = try_load(&config_cert.key_output_file).await?;
-            if loaded.is_none() {
-                tracing::info!(
-                    "Couldn't load certificate private key at {}, generating one.",
-                    config_cert.key_output_file.display()
-                )
+    // Reuse the existing key if asked to and it is of the configured type,
+    // otherwise generate a new one, to be written to disk.
+    let (pkey, new_pkey_pem) = match existing_key {
+        Some(pkey) if config_cert.reuse_private_key && config_cert.key_type.matches(&pkey) => {
+            (pkey, None)
+        }
+        old_key => {
+            if let Some(old_key) = &old_key {
+                if config_cert.reuse_private_key {
+                    tracing::warn!(
+                        "Existing certificate private key at {} is of type {} \
+                        but configured key_type is {}, generating a new one.",
+                        config_cert.key_output_file.display(),
+                        describe_key(old_key),
+                        config_cert.key_type
+                    );
+                }
             }
-            loaded
-        } else {
-            None
-        };
-        match existing_pkey_pem {
-            Some(pkey_pem) => {
-                let pkey = PKey::private_key_from_pem(&pkey_pem)?;
-                (pkey, pkey_pem, true)
-            }
-            None => {
-                let pkey = acme2::gen_ec_p256_private_key()?;
-                let pem = pkey.private_key_to_pem_pkcs8()?;
-                (pkey, pem, false)
-            }
+            let key_type = config_cert.key_type;
+            let pkey = tokio::task::spawn_blocking(move || key_type.generate()).await??;
+            let pem = pkey.private_key_to_pem_pkcs8()?;
+            (pkey, Some(pem))
         }
     };
     let order = order.finalize(acme2::Csr::Automatic(pkey)).await?;
@@ -348,6 +405,19 @@ pub async fn process_config_certificate(
         .ok_or_else(|| anyhow!("Certificate was None"))?;
     assert!(cert.len() > 1);
 
+    // Write the key first: if writing the chain then fails, the old chain no
+    // longer matches the key on disk, so the next run renews the certificate.
+    if let Some(pkey_pem) = new_pkey_pem {
+        tracing::info!(
+            "Writing certificate key to file {}.",
+            config_cert.key_output_file.display()
+        );
+        {
+            let mut private_key_file: tokio::fs::File =
+                create_restricted_file(&config_cert.key_output_file)?;
+            private_key_file.write_all(&pkey_pem).await?;
+        }
+    }
     tracing::info!(
         "Writing certificate to file {}.",
         config_cert.fullchain_output_file.display()
@@ -358,17 +428,6 @@ pub async fn process_config_certificate(
         for c in cert {
             certificate_file.write_all(&c.to_pem()?).await?;
             certificate_file.write_all(b"\n").await?;
-        }
-    }
-    if !loaded_pkey {
-        tracing::info!(
-            "Writing certificate key to file {}.",
-            config_cert.key_output_file.display()
-        );
-        {
-            let mut private_key_file: tokio::fs::File =
-                create_restricted_file(&config_cert.key_output_file)?;
-            private_key_file.write_all(&pkey_pem).await?;
         }
     }
     Ok(())
