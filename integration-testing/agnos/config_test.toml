@@ -32,3 +32,19 @@ private_key_path = "priv_key_2.pem"
 domains = ["c.agnos.test","subdomain.c.agnos.test"]
 fullchain_output_file = "fullchain2.pem"
 key_output_file = "cert_key_2.pem"
+
+# Certificate with an explicit elliptic curve key type.
+[[accounts.certificates]]
+domains = ["ecdsa384.agnos.test"]
+fullchain_output_file = "fullchain_ecdsa384.pem"
+key_output_file = "cert_key_ecdsa384.pem"
+key_type = "ecdsa_p384"
+
+# Certificate whose key_type is switched to rsa_4096 in the second run,
+# to test key type change detection.
+[[accounts.certificates]]
+domains = ["key-change.agnos.test"]
+fullchain_output_file = "fullchain_key_change.pem"
+key_output_file = "cert_key_change.pem"
+key_type = "rsa_2048"
+reuse_private_key = true
