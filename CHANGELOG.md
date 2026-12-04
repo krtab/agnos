@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.0
+
+### Upgrading
+
+Versions of agnos up to 0.1.2 used ECDSA P-256 certificate keys by default.
+Following recent warnings (from the NSA and from cryptography practitioners)
+that 256-bit elliptic curves may be significantly weaker than previously
+thought, the default is now RSA 4096. Certificates obtained with the previous
+default will therefore be renewed (with a new RSA key) on the first run after
+upgrading, unless `key_type = "ecdsa_p256"` is set explicitly. Once the new
+certificates are deployed, consider revoking the old ones.
+
+If you supplied your own certificate private key with `reuse_private_key =
+true` and did not set `key_type`, set it to match your key before upgrading.
+Otherwise, unless it is an RSA 4096 key, the certificate is renewed on the
+first run with a new RSA 4096 key replacing yours.
+
+### Changed
+
+- Certificate keys are now RSA 4096 by default instead of ECDSA P-256 (see
+  above).
+
 ## 0.1.2 - 2026-12-04
 
 The main addition of this release is the `key_type` certificate option, to

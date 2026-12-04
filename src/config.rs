@@ -41,7 +41,6 @@ pub struct Account {
 #[derive(Debug, Deserialize, Default, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CertKeyType {
-    #[default]
     EcdsaP256,
     #[serde(rename = "ecdsa_p384")]
     EcdsaP384,
@@ -49,6 +48,7 @@ pub enum CertKeyType {
     Rsa2048,
     #[serde(rename = "rsa_3072")]
     Rsa3072,
+    #[default]
     #[serde(rename = "rsa_4096")]
     Rsa4096,
 }
