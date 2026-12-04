@@ -89,6 +89,29 @@ let
     check_cert fullchain_ecdsa384.pem cert_key_ecdsa384.pem 384
     check_cert fullchain_key_change.pem cert_key_change.pem 4096
 
+    # Run 4: damaged key files on disk trigger renewal, each on its own
+    # certificate; 2 and ecdsa384 are left untouched and must not be renewed.
+    tag=run3; save $tag
+    # A (regenerated key): unparsable key.
+    echo garbage > a/cert_key_A.pem
+    # B (reused key): missing key, a new one is generated.
+    rm cert_key_B.pem
+    # key-change (reused key): another key of the right type, which is reused.
+    ${pkgs.openssl}/bin/openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out cert_key_change.pem
+    cp cert_key_change.pem cert_key_change.pem.injected
+    agnos config_key_change.toml
+    changed a/fullchain_A.pem a/cert_key_A.pem fullchain_B.pem cert_key_B.pem fullchain_key_change.pem
+    same fullchain2.pem cert_key_2.pem fullchain_ecdsa384.pem cert_key_ecdsa384.pem
+    cmp -s cert_key_change.pem cert_key_change.pem.injected || fail "cert_key_change.pem was not reused"
+    check_cert a/fullchain_A.pem a/cert_key_A.pem 256
+    check_cert fullchain_B.pem cert_key_B.pem 256
+    check_cert fullchain_key_change.pem cert_key_change.pem 4096
+
+    # Run 5: nothing to renew any more.
+    tag=run4; save $tag
+    agnos config_key_change.toml
+    same $CHAINS $REUSED_KEYS $REGENERATED_KEYS
+
     cd $OLDWORKDIR
     rm -rf $WORKDIR
   '';
