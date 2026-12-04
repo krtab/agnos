@@ -1,0 +1,37 @@
+# Changelog
+
+## Unreleased
+
+### Upgrading
+
+If you supplied your own certificate private key of another type than ECDSA
+P-256 (e.g. RSA) with `reuse_private_key = true`, set `key_type` to match it
+before upgrading. Otherwise, as `ecdsa_p256` is the default, the certificate is
+renewed on the first run with a new ECDSA P-256 key replacing yours.
+
+### Added
+
+- `key_type` certificate option, to choose the algorithm of the certificate
+  private key: `ecdsa_p256` (default), `ecdsa_p384`, `rsa_2048`, `rsa_3072` or
+  `rsa_4096`.
+- `--force-renew` flag, to renew all certificates with new private keys,
+  regardless of their expiration date and of `reuse_private_key`.
+- `--poll-interval` and `--timeout` options, to configure how often the ACME
+  server is polled and how long agnos waits for each step before giving up.
+
+### Changed
+
+- A certificate is renewed right away, even if it is not about to expire, when
+  its key is not of the configured type, or when its private key on disk is
+  missing, unparsable or does not match it.
+- Authorizations that the ACME server already considers valid are no longer
+  validated again.
+- A `User-Agent` header is set on requests to the ACME server.
+- The minimum supported Rust version is now 1.88.
+
+### Fixed
+
+- Output files are truncated when overwritten, so that writing a shorter key or
+  chain no longer leaves trailing garbage.
+- With `reuse_private_key`, a key of the wrong type is replaced instead of
+  being reused.

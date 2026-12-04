@@ -12,6 +12,7 @@ license = "MIT"
 include = [
     "Cargo.lock",
     "Cargo.toml",
+    "CHANGELOG.md",
     "LICENSE.txt",
     "README.md",
     "resources/Banner-optimized.png",
