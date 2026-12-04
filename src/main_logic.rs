@@ -53,16 +53,18 @@ async fn try_load(path: impl AsRef<Path>) -> anyhow::Result<Option<Vec<u8>>> {
     match tokio::fs::read(path.as_ref()).await {
         Ok(buf) => Ok(Some(buf)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => return Err(e.into()),
+        Err(e) => Err(e.into()),
     }
 }
 
 /// From RFC 8555:
+///
 /// > A client fulfills this challenge by constructing a key authorization from
 /// > the "token" value provided in the challenge and the client's account key.
 /// > The client then computes the SHA-256 digest of the key authorization. The
 /// > record provisioned to the DNS contains the base64url encoding of this
 /// > digest.
+///
 /// This function computes the digest base64 encoding from the key
 /// authorization.
 fn key_auth_to_dns_txt(key_auth: &str) -> String {
@@ -319,7 +321,7 @@ pub async fn process_config_certificate(
                 let txt_value = key_auth_to_dns_txt(&key);
                 tracing::debug!("TXT value: {}", txt_value);
                 // TODO: to check when clarifying FQDNs.
-                let domain_validated: Name = format!("{}.", &auth.identifier.value).parse()?;
+                let domain_validated: Name = format!("{}.", auth.identifier.value).parse()?;
                 tracing::info!(
                     "Adding challenge {} to dns zone for domain '{}'.",
                     &txt_value,
