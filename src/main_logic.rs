@@ -11,7 +11,7 @@ use std::path::Path;
 use std::{sync::Arc, time::Duration};
 use tracing::{debug_span, instrument, Instrument};
 
-use anyhow::{anyhow, bail};
+use anyhow::{anyhow, bail, Context};
 use sha2::Digest;
 use tokio::io::AsyncWriteExt;
 
@@ -36,6 +36,15 @@ where
     }
     let std_file = open_opt.open(path)?;
     Ok(std_file.into())
+}
+
+/// Options given on the command line.
+#[derive(Debug)]
+pub struct CliOpts {
+    /// Interval between two polls of the ACME server.
+    pub poll_interval: Duration,
+    /// Number of polls before giving up on a step.
+    pub poll_attempts: usize,
 }
 
 async fn try_load(path: impl AsRef<Path>) -> anyhow::Result<Option<Vec<u8>>> {
@@ -76,12 +85,14 @@ fn key_auth_to_dns_txt(key_auth: &str) -> String {
 /// - `acme_dir`: A directory object representing an ACME server
 /// - `handle`: The DNS Worker which will reply to the challenge
 /// - `barrier`: A synchronisation barrier
+/// - `cli_opts`: Options given on the command line
 #[instrument(name = "", level="debug",skip_all,fields(account = %config_account.email))]
 pub async fn process_config_account(
     config_account: config::Account,
     acme_dir: Arc<acme2::Directory>,
     handle: DnsChallenges,
     barrier: Barrier,
+    cli_opts: Arc<CliOpts>,
 ) -> anyhow::Result<()> {
     tracing::info!("Processing account {}", &config_account.email);
     let priv_key = {
@@ -108,7 +119,13 @@ pub async fn process_config_account(
         .into_iter()
         .zip(barriers)
         .map(|(cert, barrier)| {
-            process_config_certificate(cert, account.clone(), handle.clone(), barrier)
+            process_config_certificate(
+                cert,
+                account.clone(),
+                handle.clone(),
+                barrier,
+                cli_opts.clone(),
+            )
         });
     for res in join_all(certs_fut).await.into_iter() {
         res?;
@@ -185,12 +202,14 @@ async fn chain_is_fresh(config_cert: &config::Certificate) -> anyhow::Result<boo
 /// - `account`: The ACME account to which the certificate belongs
 /// - `handle`: The DNS Worker which will reply to the challenge
 /// - `barrier`: A synchronisation barrier
+/// - `cli_opts`: Options given on the command line
 #[instrument(name = "", level="debug",skip_all,fields(cert = %config_cert.fullchain_output_file.display()))]
 pub async fn process_config_certificate(
     config_cert: config::Certificate,
     account: Arc<acme2::Account>,
     handle: DnsChallenges,
     barrier: Barrier,
+    cli_opts: Arc<CliOpts>,
 ) -> anyhow::Result<()> {
     tracing::info!(
         "Processing certificate {}",
@@ -202,6 +221,7 @@ pub async fn process_config_certificate(
     }
     tracing::debug!("Building order...");
     let mut order = acme2::OrderBuilder::new(account);
+    let cert_domains = config_cert.domains.join(", ");
     for domain in config_cert.domains {
         order.add_dns_identifier(domain);
     }
@@ -216,6 +236,7 @@ pub async fn process_config_certificate(
         |(n_auth, auth)| {
             let handle = handle.clone();
             let barrier = barrier.clone();
+            let cli_opts = cli_opts.clone();
             let span = debug_span!("",domain = %auth.identifier.value, wildcard = auth.wildcard);
             async move {
                 tracing::debug!("Processing authorization {}/{}", n_auth + 1, n_auth_total);
@@ -236,7 +257,13 @@ pub async fn process_config_certificate(
                 barrier.wait().await;
                 tracing::debug!("Requesting challenge validation from acme server.");
                 let challenge = challenge.validate().await?;
-                let challenge = challenge.wait_done(Duration::from_secs(5), 30).await?;
+                let domain = auth.identifier.value.clone();
+                let challenge = challenge
+                    .wait_done(cli_opts.poll_interval, cli_opts.poll_attempts)
+                    .await
+                    .with_context(|| {
+                        format!("Waiting for the challenge for {domain} to be validated")
+                    })?;
                 if !matches!(challenge.status, acme2::ChallengeStatus::Valid) {
                     bail!(
                         "Challenge status is not valid, challenge status is: {:?}",
@@ -244,7 +271,12 @@ pub async fn process_config_certificate(
                     )
                 }
                 tracing::debug!("Requesting authorization validation from acme server.");
-                let authorization = auth.wait_done(Duration::from_secs(5), 10).await?;
+                let authorization = auth
+                    .wait_done(cli_opts.poll_interval, cli_opts.poll_attempts)
+                    .await
+                    .with_context(|| {
+                        format!("Waiting for the authorization for {domain} to be valid")
+                    })?;
                 if !matches!(authorization.status, acme2::AuthorizationStatus::Valid) {
                     bail!(
                         "Authorization status is not valid, authorization status is: {:?}",
@@ -261,7 +293,10 @@ pub async fn process_config_certificate(
         res?
     }
     tracing::info!("Waiting for order to be ready on ACME server.");
-    let order = order.wait_ready(Duration::from_secs(5), 3).await?;
+    let order = order
+        .wait_ready(cli_opts.poll_interval, cli_opts.poll_attempts)
+        .await
+        .with_context(|| format!("Waiting for the order for {cert_domains} to be ready"))?;
     if !matches!(order.status, acme2::OrderStatus::Ready) {
         bail!(
             "Order status is not Ready, order status is: {:?}",
@@ -296,7 +331,10 @@ pub async fn process_config_certificate(
     };
     let order = order.finalize(acme2::Csr::Automatic(pkey)).await?;
     tracing::info!("Waiting for certificate signature by the ACME server.");
-    let order = order.wait_done(Duration::from_secs(5), 3).await?;
+    let order = order
+        .wait_done(cli_opts.poll_interval, cli_opts.poll_attempts)
+        .await
+        .with_context(|| format!("Waiting for the certificate for {cert_domains} to be issued"))?;
     if !matches!(order.status, acme2::OrderStatus::Valid) {
         bail!(
             "Order status is not valid, order status is: {:?}",

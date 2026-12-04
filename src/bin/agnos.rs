@@ -7,6 +7,7 @@
 use clap::{Arg, ArgAction};
 use futures_util::future::join_all;
 use reqwest::Certificate;
+use std::{sync::Arc, time::Duration};
 
 use tracing_subscriber::prelude::*;
 
@@ -80,7 +81,33 @@ async fn main() -> anyhow::Result<()> {
                 .action(ArgAction::SetTrue)
                 .hide(true),
         )
+        .arg(
+            Arg::new("poll-interval")
+                .long("poll-interval")
+                .value_name("seconds")
+                .value_parser(clap::value_parser!(u64).range(1..))
+                .default_value("5")
+                .help("Seconds between two polls of the ACME server."),
+        )
+        .arg(
+            Arg::new("timeout")
+                .long("timeout")
+                .value_name("seconds")
+                .value_parser(clap::value_parser!(u64).range(1..))
+                .default_value("150")
+                .help(
+                    "Seconds to wait for each step (challenge validation, \
+                    certificate issuance...) before giving up.",
+                ),
+        )
         .get_matches();
+
+    let poll_interval: u64 = *cli_ops.get_one("poll-interval").unwrap();
+    let timeout: u64 = *cli_ops.get_one("timeout").unwrap();
+    let cli_opts = Arc::new(CliOpts {
+        poll_interval: Duration::from_secs(poll_interval),
+        poll_attempts: timeout.div_ceil(poll_interval) as usize,
+    });
 
     let debug_mode = cli_ops.get_flag("debug");
 
@@ -131,7 +158,13 @@ async fn main() -> anyhow::Result<()> {
         .into_iter()
         .zip(barriers)
         .map(|(acc, barrier)| {
-            process_config_account(acc, acme_dir.clone(), dns_handle.clone(), barrier)
+            process_config_account(
+                acc,
+                acme_dir.clone(),
+                dns_handle.clone(),
+                barrier,
+                cli_opts.clone(),
+            )
         });
     let acme_fut = join_all(accounts_futures);
     let dns_worker_fut = dns_worker.run();
