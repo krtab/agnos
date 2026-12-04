@@ -55,8 +55,8 @@ jobs:
           files: |
             target/x86_64-unknown-linux-musl/release/agnos_amd64
             target/x86_64-unknown-linux-musl/release/agnos-generate-accounts-keys_amd64
-          tag_name: ${{ github.event_name == 'push' && github.ref || github.event.inputs.tag_name }}
-          name: Release ${{ github.event_name == 'push' && github.ref || github.event.inputs.tag_name }}
+          tag_name: ${{ github.event_name == 'push' && github.ref_name || github.event.inputs.tag_name }}
+          name: Release ${{ github.event_name == 'push' && github.ref_name || github.event.inputs.tag_name }}
           draft: true 
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
