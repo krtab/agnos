@@ -33,4 +33,6 @@ jobs:
 
 
       - name: Run pebble based agnos tester
-        run: nix-shell integration-testing/shell.nix --pure --run agnos-test-script
+        # Same nixpkgs as pinned in shell.nix, so that nix-shell does not fetch
+        # another one from NIX_PATH.
+        run: nix-shell -I nixpkgs=https://releases.nixos.org/nixos/unstable/nixos-26.11pre1107793.1d060086d60c/nixexprs.tar.xz integration-testing/shell.nix --pure --run agnos-test-script
