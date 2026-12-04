@@ -177,7 +177,18 @@ async fn chain_is_fresh(
         }
         Some(chain) => {
             tracing::info!("Certificate chain found on disk, checking its validity");
-            let chain = openssl::x509::X509::stack_from_pem(&chain)?;
+            // An unparsable chain (e.g. truncated by a full disk) is renewed
+            // rather than failing every later run.
+            let chain = match openssl::x509::X509::stack_from_pem(&chain) {
+                Ok(chain) => chain,
+                Err(e) => {
+                    tracing::info!(
+                        "Certificate chain at {} could not be parsed ({e}), renewing it.",
+                        config_cert.fullchain_output_file.display()
+                    );
+                    return Ok(false);
+                }
+            };
             // The first certificate of the chain is the leaf, i.e. the one
             // whose private key is `key_output_file`.
             let Some(leaf) = chain.first() else {
