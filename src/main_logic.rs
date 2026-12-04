@@ -28,7 +28,7 @@ where
         std::fs::create_dir_all(parent)?;
     }
     let mut open_opt = std::fs::OpenOptions::new();
-    open_opt.write(true).create(true);
+    open_opt.write(true).create(true).truncate(true);
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::fs::OpenOptionsExt;
