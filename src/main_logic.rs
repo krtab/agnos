@@ -283,6 +283,14 @@ pub async fn process_config_certificate(
         "Processing certificate {}",
         &config_cert.fullchain_output_file.display()
     );
+    if config_cert.key_type == config::CertKeyType::EcdsaP256 {
+        tracing::warn!(
+            "Certificate key_type is {}. ECDSA on P-256 may be significantly weaker \
+            than previously thought, consider using the default ({}) instead.",
+            config_cert.key_type,
+            config::CertKeyType::default()
+        );
+    }
     let existing_key = load_key(&config_cert.key_output_file).await?;
     if cli_opts.force_renew {
         tracing::info!("Renewal forced from the command line.");
