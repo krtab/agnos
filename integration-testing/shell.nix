@@ -22,10 +22,6 @@ let
               };
             };
   };
-  wait_for_it = pkgs.fetchurl {
-    url = "https://raw.githubusercontent.com/vishnubob/wait-for-it/81b1373f17855a4dc21156cfe1694c31d7d1792e/wait-for-it.sh";
-    hash = "sha256-t6BPON4eUedFXs9jFRyMfkBb0tRaLU4W9kGdtzehJdY=";
-  };
   agnos_config = ./agnos/config_test.toml;
   test-script = pkgs.writeShellScriptBin "agnos-test-script" 
   ''
@@ -57,7 +53,9 @@ let
     changed() { for f in "$@"; do if cmp -s "$f" "$f.$tag"; then fail "$f did not change"; fi; done; }
 
     $OLDWORKDIR/$CARGO_TARGET_DIR/debug/agnos-generate-accounts-keys --key-size 2048 --no-confirm ${agnos_config}
-    bash ${wait_for_it} -t 0 127.0.0.1:14000
+    # Wait for pebble to listen, for 30 seconds at most.
+    timeout 30 bash -c 'until (exec 3<>/dev/tcp/127.0.0.1/14000) 2>/dev/null; do sleep 0.2; done' \
+      || fail "pebble did not start"
 
     # Run 1: issue all certificates.
     agnos ${agnos_config}
