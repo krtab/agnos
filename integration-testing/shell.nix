@@ -120,7 +120,7 @@ let
   '';
 in
 pkgs.mkShell {
-  nativeBuildInputs = with pkgs; [ killall rustc cargo gcc rustfmt clippy pebble pkg-config openssl mktemp];
+  nativeBuildInputs = with pkgs; [ rustc cargo gcc pebble pkg-config openssl mktemp];
 
   # Certain Rust tools won't work without this
   # This can also be fixed by using oxalica/rust-overlay and specifying the rust-src extension
