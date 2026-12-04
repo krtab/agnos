@@ -78,6 +78,18 @@ let
     changed fullchain_key_change.pem
     same a/fullchain_A.pem fullchain_B.pem fullchain2.pem fullchain_ecdsa384.pem $REGENERATED_KEYS cert_key_B.pem
 
+    # Run 3: --force-renew renews every certificate, keeping the keys
+    # only where reuse_private_key is set.
+    tag=run2; save $tag
+    agnos --force-renew config_key_change.toml
+    changed $CHAINS $REGENERATED_KEYS
+    same $REUSED_KEYS
+    check_cert a/fullchain_A.pem a/cert_key_A.pem 256
+    check_cert fullchain_B.pem cert_key_B.pem 256
+    check_cert fullchain2.pem cert_key_2.pem 256
+    check_cert fullchain_ecdsa384.pem cert_key_ecdsa384.pem 384
+    check_cert fullchain_key_change.pem cert_key_change.pem 4096
+
     cd $OLDWORKDIR
     rm -rf $WORKDIR
   '';
