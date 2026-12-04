@@ -34,7 +34,7 @@ toml = { version = "0.7.2", default-features = false, features = ["parse"] }
 tracing = "0.1.29"
 tracing-error = "0.2.0"
 hickory-server = "0.25.0"
-hickory-proto = "0.25.0"
+hickory-proto = "0.26.1"
 async-trait = "0.1.57"
 anyhow = "1.0.69"
 
