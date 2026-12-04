@@ -31,7 +31,7 @@ let
   ''
     set -xve
     trap "trap - SIGTERM; [ -n \"$(jobs -p)\" ] && kill -- -$$" SIGINT SIGTERM EXIT
-    ${pkgs.pebble}/bin/pebble -config ${pebble_config} -strict -dnsserver 127.0.0.1:8053 &
+    PEBBLE_VA_NOSLEEP=1 ${pkgs.pebble}/bin/pebble -config ${pebble_config} -strict -dnsserver 127.0.0.1:8053 &
     export CARGO_TARGET_DIR=target_nix_test
     ${pkgs.cargo}/bin/cargo build
     OLDWORKDIR=$(pwd)
