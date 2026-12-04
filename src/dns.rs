@@ -9,15 +9,14 @@ use std::{
 use async_trait::async_trait;
 
 use hickory_proto::{
-    op::{Header, MessageType, ResponseCode},
+    op::{LowerQuery, Metadata, ResponseCode},
     rr::{rdata::TXT, DNSClass, Name, RData, Record, RecordType},
-    ProtoError,
 };
 use hickory_server::{
-    authority::MessageResponseBuilder,
-    proto::op::LowerQuery,
+    net::{runtime::Time, NetError},
     server::{Request, RequestHandler, ResponseHandler, ResponseInfo},
-    ServerFuture,
+    zone_handler::MessageResponseBuilder,
+    Server,
 };
 use tokio::net::{TcpListener, ToSocketAddrs, UdpSocket};
 
@@ -73,13 +72,13 @@ struct DnsRequestHandler {
 
 #[async_trait]
 impl RequestHandler for DnsRequestHandler {
-    async fn handle_request<R: ResponseHandler>(
+    async fn handle_request<R: ResponseHandler, T: Time>(
         &self,
         request: &Request,
         mut response_handle: R,
     ) -> ResponseInfo {
         let req_message = request.deref();
-        let queries = match req_message.queries() {
+        let queries = match req_message.queries.queries() {
             [q] => q,
             _ => unimplemented!(
                 "Agnos does not support yet DNS messages with zero or more than one query."
@@ -117,32 +116,19 @@ impl RequestHandler for DnsRequestHandler {
                     res.push(Record::from_rdata(
                         name.clone(),
                         1,
-                        RData::TXT(TXT::new(vec![tk])),
+                        RData::TXT(TXT::try_from(tk).expect("ACME token fits in a TXT record")),
                     ));
                 }
                 Some(res)
             }
         }
         let answer_records = process_query(queries, &self.challenges).unwrap_or_default();
-        let mut header = Header::new();
-        header
-            .set_id(req_message.id())
-            .set_message_type(MessageType::Response)
-            .set_op_code(req_message.op_code())
-            .set_authoritative(true)
-            .set_truncated(false)
-            .set_recursion_available(false)
-            .set_recursion_desired(req_message.recursion_desired())
-            .set_authentic_data(false)
-            .set_checking_disabled(req_message.checking_disabled())
-            .set_response_code(ResponseCode::NoError)
-            .set_query_count(1)
-            .set_answer_count(answer_records.len().try_into().unwrap())
-            .set_name_server_count(0)
-            .set_additional_count(0);
+        let mut metadata = Metadata::response_from_request(&req_message.metadata);
+        metadata.authoritative = true;
+        metadata.response_code = ResponseCode::NoError;
 
         let response = MessageResponseBuilder::from_message_request(req_message).build(
-            header,
+            metadata,
             Box::new(answer_records.iter()) as Box<dyn Iterator<Item = &Record> + Send>,
             Box::new(None.iter()) as Box<dyn Iterator<Item = &Record> + Send>,
             Box::new(None.iter()) as Box<dyn Iterator<Item = &Record> + Send>,
@@ -157,7 +143,7 @@ impl RequestHandler for DnsRequestHandler {
 /// Creates all sub structs needed to answer DNS-01 challenges
 /// and add domain-name/tokens pairs to our challenge database.
 pub struct DnsWorker {
-    serv_future: ServerFuture<DnsRequestHandler>,
+    serv_future: Server<DnsRequestHandler>,
     challenges: DnsChallenges,
 }
 
@@ -165,7 +151,7 @@ impl DnsWorker {
     /// Create a new DnsWorker
     pub async fn new<A: ToSocketAddrs>(listening_addr: A) -> std::io::Result<Self> {
         let challenges = DnsChallenges::new();
-        let mut serv_future = ServerFuture::new(DnsRequestHandler {
+        let mut serv_future = Server::new(DnsRequestHandler {
             challenges: challenges.clone(),
         });
 
@@ -191,7 +177,18 @@ impl DnsWorker {
             }
             Err(e) => return Err(e),
         };
-        serv_future.register_listener(tcp_listener, Duration::from_secs(60));
+        serv_future.register_listener(
+            tcp_listener,
+            Duration::from_secs(60),
+            // Each TCP connection queues its encoded responses in a bounded
+            // channel of this many messages until they are written to the
+            // socket; when it is full, further responses are dropped. Hickory
+            // handles the requests of a connection one at a time, and a DNS-01
+            // validator only sends a few queries, so the queue barely ever holds
+            // more than one response. 32 is hickory's own default
+            // (`DEFAULT_STREAM_BUFFER_SIZE`).
+            32,
+        );
 
         Ok(DnsWorker {
             serv_future,
@@ -200,7 +197,7 @@ impl DnsWorker {
     }
 
     /// Run the DNS server
-    pub async fn run(mut self) -> std::result::Result<(), ProtoError> {
+    pub async fn run(mut self) -> std::result::Result<(), NetError> {
         self.serv_future.block_until_done().await
     }
 
