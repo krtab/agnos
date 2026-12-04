@@ -1,4 +1,10 @@
-{ pkgs ? import <nixpkgs> {}}:
+# nixpkgs is pinned so that the toolchain is recent enough for the
+# dependencies in Cargo.lock, regardless of the user's channel.
+{ pkgs ? import (builtins.fetchTarball {
+    url = "https://releases.nixos.org/nixos/unstable/nixos-26.11pre1107793.1d060086d60c/nixexprs.tar.xz";
+    sha256 = "1nmk3gxcm20crm378f4afm83bg9nck4q998qnazgv2wisdng5n48";
+  }) {}
+}:
 
 let 
   inherit (pkgs) lib;
