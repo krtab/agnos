@@ -59,10 +59,10 @@ let
 
     # Run 1: issue all certificates.
     agnos ${agnos_config}
-    # A, B and 2 have no key_type: ecdsa_p256 is the default.
-    check_cert a/fullchain_A.pem a/cert_key_A.pem 256
-    check_cert fullchain_B.pem cert_key_B.pem 256
-    check_cert fullchain2.pem cert_key_2.pem 256
+    # A, B and 2 have no key_type: rsa_4096 is the default.
+    check_cert a/fullchain_A.pem a/cert_key_A.pem 4096
+    check_cert fullchain_B.pem cert_key_B.pem 4096
+    check_cert fullchain2.pem cert_key_2.pem 4096
     check_cert fullchain_ecdsa384.pem cert_key_ecdsa384.pem 384
     check_cert fullchain_key_change.pem cert_key_change.pem 2048
 
@@ -81,9 +81,9 @@ let
     tag=run2; save $tag
     agnos --force-renew config_key_change.toml
     changed $CHAINS $REUSED_KEYS $REGENERATED_KEYS
-    check_cert a/fullchain_A.pem a/cert_key_A.pem 256
-    check_cert fullchain_B.pem cert_key_B.pem 256
-    check_cert fullchain2.pem cert_key_2.pem 256
+    check_cert a/fullchain_A.pem a/cert_key_A.pem 4096
+    check_cert fullchain_B.pem cert_key_B.pem 4096
+    check_cert fullchain2.pem cert_key_2.pem 4096
     check_cert fullchain_ecdsa384.pem cert_key_ecdsa384.pem 384
     check_cert fullchain_key_change.pem cert_key_change.pem 4096
 
