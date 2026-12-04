@@ -35,3 +35,5 @@ renewed on the first run with a new ECDSA P-256 key replacing yours.
   chain no longer leaves trailing garbage.
 - With `reuse_private_key`, a key of the wrong type is replaced instead of
   being reused.
+- A certificate chain on disk that cannot be parsed (e.g. truncated) is
+  renewed, instead of making every later run fail.
