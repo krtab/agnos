@@ -1,6 +1,24 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 - 2026-12-04
+
+The main addition of this release is the `key_type` certificate option, to
+choose the algorithm of the certificate private key instead of always getting
+an ECDSA P-256 key:
+
+```toml
+[[accounts.certificates]]
+domains = ["example.org", "*.example.org"]
+fullchain_output_file = "fullchain.pem"
+key_output_file = "cert_key.pem"
+key_type = "rsa_4096"
+```
+
+Changing `key_type` takes effect on the next run: a certificate whose key is
+not of the configured type is renewed right away with a new key of that type,
+without waiting for it to near expiration. This also applies with
+`reuse_private_key = true`, where a key of the wrong type is replaced instead
+of being reused.
 
 ### Upgrading
 
@@ -12,8 +30,8 @@ renewed on the first run with a new ECDSA P-256 key replacing yours.
 ### Added
 
 - `key_type` certificate option, to choose the algorithm of the certificate
-  private key: `ecdsa_p256` (default), `ecdsa_p384`, `rsa_2048`, `rsa_3072` or
-  `rsa_4096`.
+  private key: `ecdsa_p256` (default), `ecdsa_p384`,
+  `rsa_2048`, `rsa_3072` or `rsa_4096` (see above).
 - `--force-renew` flag, to renew all certificates with new private keys,
   regardless of their expiration date and of `reuse_private_key`.
 - `--poll-interval` and `--timeout` options, to configure how often the ACME
