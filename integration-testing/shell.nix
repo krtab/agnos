@@ -33,12 +33,12 @@ let
     trap "trap - SIGTERM; [ -n \"$(jobs -p)\" ] && kill -- -$$" SIGINT SIGTERM EXIT
     ${pkgs.pebble}/bin/pebble -config ${pebble_config} -strict -dnsserver 127.0.0.1:8053 &
     export CARGO_TARGET_DIR=target_nix_test
-    ${pkgs.cargo}/bin/cargo build --release
+    ${pkgs.cargo}/bin/cargo build
     OLDWORKDIR=$(pwd)
     WORKDIR=$(mktemp -p target_nix_test -d)
     cd $WORKDIR
     agnos() {
-      $OLDWORKDIR/$CARGO_TARGET_DIR/release/agnos --debug --poll-interval 1 --acme-url https://127.0.0.1:14000/dir --acme-serv-ca ${pebble_cert} "$@"
+      $OLDWORKDIR/$CARGO_TARGET_DIR/debug/agnos --debug --poll-interval 1 --acme-url https://127.0.0.1:14000/dir --acme-serv-ca ${pebble_cert} "$@"
     }
     fail() { echo "FAIL: $*"; exit 1; }
     # check_cert CHAIN KEY BITS: the leaf of CHAIN is for KEY, a BITS-bit key.
@@ -56,7 +56,7 @@ let
     same() { for f in "$@"; do cmp -s "$f" "$f.$tag" || fail "$f changed"; done; }
     changed() { for f in "$@"; do if cmp -s "$f" "$f.$tag"; then fail "$f did not change"; fi; done; }
 
-    $OLDWORKDIR/$CARGO_TARGET_DIR/release/agnos-generate-accounts-keys --key-size 2048 --no-confirm ${agnos_config}
+    $OLDWORKDIR/$CARGO_TARGET_DIR/debug/agnos-generate-accounts-keys --key-size 2048 --no-confirm ${agnos_config}
     bash ${wait_for_it} -t 0 127.0.0.1:14000
 
     # Run 1: issue all certificates.
