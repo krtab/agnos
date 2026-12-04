@@ -366,14 +366,14 @@ pub async fn process_config_certificate(
     }
 
     // Reuse the existing key if asked to and it is of the configured type,
-    // otherwise generate a new one, to be written to disk.
+    // unless renewal is forced, otherwise generate a new one, to be written
+    // to disk.
+    let reuse_key = config_cert.reuse_private_key && !cli_opts.force_renew;
     let (pkey, new_pkey_pem) = match existing_key {
-        Some(pkey) if config_cert.reuse_private_key && config_cert.key_type.matches(&pkey) => {
-            (pkey, None)
-        }
+        Some(pkey) if reuse_key && config_cert.key_type.matches(&pkey) => (pkey, None),
         old_key => {
             if let Some(old_key) = &old_key {
-                if config_cert.reuse_private_key {
+                if reuse_key {
                     tracing::warn!(
                         "Existing certificate private key at {} is of type {} \
                         but configured key_type is {}, generating a new one.",

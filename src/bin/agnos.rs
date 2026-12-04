@@ -80,8 +80,9 @@ async fn main() -> anyhow::Result<()> {
                 .long("force-renew")
                 .action(ArgAction::SetTrue)
                 .help(
-                    "Renew all certificates, even those that are not about to expire. \
-                    Useful to rotate keys immediately.",
+                    "Renew all certificates with new private keys, even those that are \
+                    not about to expire or have reuse_private_key set. Useful to rotate \
+                    keys immediately.",
                 ),
         )
         .arg(
