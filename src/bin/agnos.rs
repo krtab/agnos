@@ -76,6 +76,15 @@ async fn main() -> anyhow::Result<()> {
                 ),
         )
         .arg(
+            Arg::new("force-renew")
+                .long("force-renew")
+                .action(ArgAction::SetTrue)
+                .help(
+                    "Renew all certificates, even those that are not about to expire. \
+                    Useful to rotate keys immediately.",
+                ),
+        )
+        .arg(
             Arg::new("no-wait")
                 .long("no-wait")
                 .action(ArgAction::SetTrue)
@@ -107,6 +116,7 @@ async fn main() -> anyhow::Result<()> {
     let cli_opts = Arc::new(CliOpts {
         poll_interval: Duration::from_secs(poll_interval),
         poll_attempts: timeout.div_ceil(poll_interval) as usize,
+        force_renew: cli_ops.get_flag("force-renew"),
     });
 
     let debug_mode = cli_ops.get_flag("debug");

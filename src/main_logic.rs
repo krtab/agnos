@@ -45,6 +45,8 @@ pub struct CliOpts {
     pub poll_interval: Duration,
     /// Number of polls before giving up on a step.
     pub poll_attempts: usize,
+    /// Renew certificates even if they are not about to expire.
+    pub force_renew: bool,
 }
 
 async fn try_load(path: impl AsRef<Path>) -> anyhow::Result<Option<Vec<u8>>> {
@@ -269,8 +271,9 @@ pub async fn process_config_certificate(
         &config_cert.fullchain_output_file.display()
     );
     let existing_key = load_key(&config_cert.key_output_file).await?;
-    let go_on = !chain_is_fresh(&config_cert, existing_key.as_ref()).await?;
-    if !go_on {
+    if cli_opts.force_renew {
+        tracing::info!("Renewal forced from the command line.");
+    } else if chain_is_fresh(&config_cert, existing_key.as_ref()).await? {
         return Ok(());
     }
     tracing::debug!("Building order...");
