@@ -206,13 +206,9 @@ impl Directory {
             }
             let err = anyhow::Error::new(problem).context(format!("ACME request to {url}"));
             let err = match retry_after {
-                // Stop retrying: the server asks to wait too long, or we
-                // already retried enough.
-                Some(delay) if delay > MAX_RETRY_AFTER || busy_retries >= BUSY_RETRIES => {
-                    let delay = delay.as_secs();
-                    err.context(format!("The ACME server asks to retry in {delay}s"))
-                }
-                Some(delay) => {
+                // The server asked us to retry, soon enough, and we have not
+                // retried too often yet.
+                Some(delay) if delay <= MAX_RETRY_AFTER && busy_retries < BUSY_RETRIES => {
                     tracing::info!(
                         "{err:#}, retrying in {}s as the server asks.",
                         delay.as_secs()
@@ -221,6 +217,10 @@ impl Directory {
                     tokio::time::sleep(delay).await;
                     retry_nonce = fresh_nonce;
                     continue;
+                }
+                Some(delay) => {
+                    let delay = delay.as_secs();
+                    err.context(format!("The ACME server asks to retry in {delay}s"))
                 }
                 None => err,
             };
