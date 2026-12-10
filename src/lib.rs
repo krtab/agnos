@@ -1,3 +1,4 @@
+pub mod acme;
 pub mod barrier;
 pub mod config;
 pub mod dns;

@@ -56,6 +56,9 @@ let
     same() { for f in "$@"; do cmp -s "$f" "$f.$tag" || fail "$f changed"; done; }
     changed() { for f in "$@"; do if cmp -s "$f" "$f.$tag"; then fail "$f did not change"; fi; done; }
 
+    # The second account has an ECDSA key, which the generator, only making
+    # RSA keys, leaves alone, so that both kinds of account keys are tested.
+    ${pkgs.openssl}/bin/openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out priv_key_2.pem
     $OLDWORKDIR/$CARGO_TARGET_DIR/debug/agnos-generate-accounts-keys --key-size 2048 --no-confirm ${agnos_config}
     # Wait for pebble to listen, for 30 seconds at most.
     timeout 30 bash -c 'until (exec 3<>/dev/tcp/127.0.0.1/14000) 2>/dev/null; do sleep 0.2; done' \

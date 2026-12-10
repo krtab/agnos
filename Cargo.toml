@@ -24,13 +24,12 @@ categories = ["command-line-utilities"]
 rust-version = "1.88"
 
 [dependencies]
-acme2 = "0.5"
-base64 = "0.21.0"
+base64 = "0.23.1"
 futures-util = "0.3.31"
+httpdate = "1.0.3"
 openssl = "0.10.80"
-# Currently cannot be upgraded because acme2 uses version 12
-reqwest = "0.11.7"
-sha2 = "0.10.6"
+reqwest = { version = "0.13.5", default-features = false, features = ["native-tls"] }
+serde_json = "1.0.140"
 toml = { version = "0.7.2", default-features = false, features = ["parse"] }
 tracing = "0.1.29"
 tracing-error = "0.2.0"
@@ -46,6 +45,10 @@ version = "1.0.130"
 
 [dependencies.tokio]
 features = ["macros", "rt-multi-thread", "fs"]
+version = "1.38.2"
+
+[dev-dependencies.tokio]
+features = ["test-util"]
 version = "1.38.2"
 
 [dependencies.tracing-subscriber]

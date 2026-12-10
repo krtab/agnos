@@ -23,7 +23,7 @@ fullchain_output_file = "fullchain_B.pem"
 key_output_file = "cert_key_B.pem"
 reuse_private_key = true
 
-# A second account
+# A second account, whose key is an ECDSA one (see shell.nix)
 [[accounts]]
 email = "contac2@mail2.test.com"
 private_key_path = "priv_key_2.pem"

@@ -11,6 +11,7 @@ use std::{io::IsTerminal, sync::Arc, time::Duration};
 
 use tracing_subscriber::prelude::*;
 
+use agnos::acme;
 use agnos::barrier::Barrier;
 use agnos::config::Config;
 use agnos::dns::DnsWorker;
@@ -18,6 +19,8 @@ use agnos::main_logic::*;
 
 static ACME_URL_STAGING: &str = "https://acme-staging-v02.api.letsencrypt.org/directory";
 static ACME_URL: &str = "https://acme-v02.api.letsencrypt.org/directory";
+/// Timeout of each HTTP request to the ACME server.
+const HTTP_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Whether to color the output, according to the `--color` and `--no-color`
 /// command line options.
@@ -158,8 +161,10 @@ async fn main() -> anyhow::Result<()> {
     let poll_interval: u64 = *cli_ops.get_one("poll-interval").unwrap();
     let timeout: u64 = *cli_ops.get_one("timeout").unwrap();
     let cli_opts = Arc::new(CliOpts {
-        poll_interval: Duration::from_secs(poll_interval),
-        poll_attempts: timeout.div_ceil(poll_interval) as usize,
+        polling: acme::Polling {
+            interval: Duration::from_secs(poll_interval),
+            timeout: Duration::from_secs(timeout),
+        },
         force_renew: cli_ops.get_flag("force-renew"),
     });
 
@@ -192,20 +197,21 @@ async fn main() -> anyhow::Result<()> {
     } else {
         ACME_URL_STAGING.to_string()
     };
-    let mut http_client_bldr = reqwest::ClientBuilder::new().user_agent(concat!(
-        env!("CARGO_PKG_NAME"),
-        "/",
-        env!("CARGO_PKG_VERSION")
-    ));
+    let mut http_client_bldr = reqwest::ClientBuilder::new()
+        .user_agent(concat!(
+            env!("CARGO_PKG_NAME"),
+            "/",
+            env!("CARGO_PKG_VERSION")
+        ))
+        // A request that never completes would block every certificate, see
+        // "Why challenge validations are synchronized" in `main_logic.rs`.
+        .timeout(HTTP_TIMEOUT);
     if let Some(cert_path) = cli_ops.get_one::<String>("acme-serv-ca") {
         let file_content = std::fs::read(cert_path)?;
         let certif = Certificate::from_pem(&file_content)?;
         http_client_bldr = http_client_bldr.add_root_certificate(certif);
     }
-    let acme_dir = acme2::DirectoryBuilder::new(acme_url)
-        .http_client(http_client_bldr.build()?)
-        .build()
-        .await?;
+    let acme_dir = acme::Directory::new(http_client_bldr.build()?, &acme_url).await?;
     // See "Why challenge validations are synchronized" at the end of
     // `main_logic.rs`.
     let barriers = vec![Barrier::new(cli_ops.get_flag("no-wait")); config.accounts.len()];

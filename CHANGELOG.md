@@ -10,6 +10,21 @@
   is a terminal and the `NO_COLOR` environment variable is not set, unless
   `--color always` is given. `--no-color` is still accepted, as a hidden alias
   for `--color never`.
+- ECDSA P-256 and P-384 account keys are supported, in addition to RSA ones.
+
+### Changed
+
+- The unmaintained `acme2` crate is replaced by a minimal ACME client in agnos
+  itself. This drops `reqwest` 0.11 and its outdated dependencies.
+- Errors of failed challenges now include the reason given by the ACME server.
+- The ACME server's `Retry-After` headers are honored: polling waits as long
+  as the server asks, within `--timeout`, and requests rejected because the
+  server is busy are retried after a short delay.
+- Requests to the ACME server time out after 60 seconds, instead of possibly
+  blocking forever.
+- Certificates whose domain names are all longer than 64 characters can be
+  obtained: the certificate request then has no common name, instead of
+  failing.
 
 ## 0.1.2 - 2026-12-04
 
