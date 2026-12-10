@@ -6,7 +6,6 @@ use hickory_proto::rr::Name;
 use openssl::pkey::{HasPublic, PKey, PKeyRef, Private};
 use std::collections::HashSet;
 use std::io;
-use std::ops::Deref;
 use std::path::Path;
 use std::{sync::Arc, time::Duration};
 use tracing::{debug_span, instrument, Instrument};
@@ -202,18 +201,23 @@ async fn chain_is_fresh(
             let mut need_renewal = false;
             let days = config_cert.renewal_days_advance;
             let today_plus_validity = openssl::asn1::Asn1Time::days_from_now(days)?;
-            let mut missing_certs: HashSet<&str> =
-                config_cert.domains.iter().map(Deref::deref).collect();
+            // Domain names are case-insensitive, and ACME servers lowercase
+            // them in certificates.
+            let mut missing_certs: HashSet<String> = config_cert
+                .domains
+                .iter()
+                .map(|d| d.to_ascii_lowercase())
+                .collect();
             for cert in chain {
                 for entry in cert.subject_name().entries() {
                     if let Ok(name) = entry.data().as_utf8() {
-                        missing_certs.remove(&name[..]);
+                        missing_certs.remove(&name.to_ascii_lowercase());
                     }
                 }
                 if let Some(alt_names) = cert.subject_alt_names() {
                     for entry in alt_names {
                         if let Some(name) = entry.dnsname() {
-                            missing_certs.remove(name);
+                            missing_certs.remove(&name.to_ascii_lowercase());
                         }
                     }
                 }
@@ -436,6 +440,8 @@ pub async fn process_config_certificate(
             let mut private_key_file: tokio::fs::File =
                 create_restricted_file(&config_cert.key_output_file)?;
             private_key_file.write_all(&pkey_pem).await?;
+            // tokio files write in the background: flush to get the errors.
+            private_key_file.flush().await?;
         }
     }
     tracing::info!(
@@ -449,6 +455,7 @@ pub async fn process_config_certificate(
             certificate_file.write_all(&c.to_pem()?).await?;
             certificate_file.write_all(b"\n").await?;
         }
+        certificate_file.flush().await?;
     }
     Ok(())
 }
