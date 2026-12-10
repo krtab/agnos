@@ -86,8 +86,9 @@ use types::{DirectoryUrls, OrderState, Problem};
 /// such as Pebble reject a fraction of valid nonces to check that they do.
 const BAD_NONCE_RETRIES: usize = 5;
 
-/// How many times a request is retried when the server is overloaded or
-/// rate limits it (HTTP 503 or 429), if it asks to retry soon enough.
+/// How many times a failed request is retried when the server asks to retry
+/// it soon enough, e.g. when it is overloaded (HTTP 503) or rate limits it
+/// (HTTP 429).
 const BUSY_RETRIES: usize = 3;
 
 /// Longest `Retry-After` delay after which a failed request is retried.
@@ -155,8 +156,8 @@ impl Directory {
     /// Send a request signed with `key` to `url` (RFC 8555, section 6.2).
     ///
     /// The request is retried with a new nonce when the server rejects the
-    /// one used, and after the delay asked by the server when it is
-    /// overloaded or rate limits it, if that delay is short.
+    /// one used, and after the delay asked by the server with a `Retry-After`
+    /// header, if that delay is short.
     ///
     /// Returns the response if successful, and the [`Problem`] reported by
     /// the server otherwise.
@@ -203,15 +204,11 @@ impl Directory {
                 retry_nonce = fresh_nonce;
                 continue;
             }
-            let busy = matches!(
-                status,
-                StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
-            );
             let retry_delay = retry_after
-                .filter(|&delay| busy && busy_retries < BUSY_RETRIES && delay <= MAX_RETRY_AFTER);
+                .filter(|&delay| delay <= MAX_RETRY_AFTER && busy_retries < BUSY_RETRIES);
             if let Some(delay) = retry_delay {
                 tracing::info!(
-                    "ACME server busy ({problem}), retrying in {}s.",
+                    "ACME request failed ({problem}), retrying in {}s as the server asks.",
                     delay.as_secs()
                 );
                 busy_retries += 1;
