@@ -77,9 +77,10 @@ fn key_auth_to_dns_txt(key_auth: &str) -> String {
     BASE64_ENGINE.encode(hash)
 }
 
-// A lot of the code here relies on the use of a "barrier". This is
-// because without synchronziation, the following race condition used to occur.
-// Unfortunately, the exact scenario has been lost in time.
+// The code here relies on a [`Barrier`] shared by all accounts, certificates
+// and authorizations, so that every challenge token is published before any
+// challenge validation is requested. See "Why challenge validations are
+// synchronized" at the end of this file.
 
 /// Entry point at the [`config::Account`] level.
 ///
@@ -328,6 +329,8 @@ pub async fn process_config_certificate(
                     &domain_validated
                 );
                 handle.add_token(domain_validated, txt_value);
+                // Do not request validation before all tokens are published,
+                // see "Why challenge validations are synchronized" below.
                 barrier.wait().await;
                 tracing::debug!("Requesting challenge validation from acme server.");
                 let challenge = challenge.validate().await?;
@@ -362,6 +365,7 @@ pub async fn process_config_certificate(
             .instrument(span)
         },
     ));
+    // This clone never waits: drop it, or the barrier would never open.
     drop(barrier);
     for res in authorizations_fut.await {
         res?
@@ -448,3 +452,34 @@ pub async fn process_config_certificate(
     }
     Ok(())
 }
+
+// # Why challenge validations are synchronized
+//
+// agnos publishes every challenge token at `_acme-challenge.<domain>`, and
+// several challenges can share the same name. A certificate for both
+// `example.org` and `*.example.org` has two authorizations, both validated by
+// TXT records at `_acme-challenge.example.org`. Other certificates, possibly
+// of other accounts, may also cover the same domains.
+//
+// The ACME server looks the TXT records up through a caching recursive
+// resolver. If agnos published one token, asked for its validation, and only
+// then published the next one, the resolver could cache the answer containing
+// only the first token. The validation of the second challenge would then see
+// that cached answer, without its token, and fail. This is what happened with
+// Let's Encrypt in early versions of agnos, which processed the challenges one
+// after the other.
+//
+// To avoid this, every challenge task adds its token to the DNS zone, then
+// waits at a single [`Barrier`] shared by all accounts and certificates, and
+// only asks the ACME server to validate its challenge once every task has
+// added its token. Tokens are never removed while agnos runs, so from then on
+// every answer contains all the tokens for the queried name.
+//
+// The number of tasks that will wait is not known in advance: certificates
+// that are still fresh and authorizations that are already valid have no
+// challenge to publish, and a task may fail before publishing its token. Hence
+// the adaptive barrier, where such tasks just drop their clone when they
+// return.
+//
+// The hidden `--no-wait` command line flag bypasses the barrier, to reproduce
+// the issue.

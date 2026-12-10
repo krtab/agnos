@@ -1,11 +1,15 @@
-//! A poor-man adaptative barrier.
+//! A poor-man adaptive barrier.
 //!
-//! An adaptative barrier blocks all task `wait`ing  at it,
-//! unless all of its non-yet dropped clones have also had their `wait` method
+//! An adaptive barrier blocks all tasks `wait`ing at it,
+//! until all of its not-yet-dropped clones have also had their `wait` method
 //! called.
 //!
-//! It is "adaptive" because the number of synchronizing task does not have to
-//! be known in advance.
+//! It is "adaptive" because the number of synchronizing tasks does not have to
+//! be known in advance, unlike with [`tokio::sync::Barrier`]: each task holds
+//! a clone of the barrier, and a task that will never `wait` (e.g. because it
+//! returned early or failed) just drops its clone, and stops holding the
+//! others back. Conversely, a clone that is neither dropped nor `wait`ed on
+//! blocks the other tasks forever.
 //!
 //! More info:
 //! <https://users.rust-lang.org/t/a-poor-man-async-adaptive-barrier/68118>
@@ -21,18 +25,16 @@ enum Empty {}
 #[derive(Debug, Clone)]
 pub struct Barrier {
     inner: Sender<Empty>,
-    /// This is ot implement the no-wait
-    /// CLI option, used to investigate the race condition
-    /// leading to the use of barriers.
-    /// It basically deactivates the barrier all together.
+    /// When true, [`Barrier::wait`] returns immediately: the barrier is
+    /// deactivated altogether.
     bypass: bool,
 }
 
 impl Barrier {
     /// Enters "waiting" mode.
     ///
-    ///  Waiting for all existing clones to
-    /// enter waitting mode as well.
+    /// Waits for all existing clones to enter waiting mode as well, or to be
+    /// dropped.
     pub async fn wait(self) {
         if self.bypass {
             return;
@@ -48,7 +50,9 @@ impl Barrier {
 
     /// Create a new barrier.
     ///
-    /// Clone this barrier to wait for more threads.
+    /// Clone this barrier to wait for more tasks.
+    ///
+    /// If `bypass` is true, the barrier does not block at all.
     pub fn new(bypass: bool) -> Self {
         Self {
             inner: channel(1).0,

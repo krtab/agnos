@@ -163,6 +163,8 @@ async fn main() -> anyhow::Result<()> {
         .http_client(http_client_bldr.build()?)
         .build()
         .await?;
+    // See "Why challenge validations are synchronized" at the end of
+    // `main_logic.rs`.
     let barriers = vec![Barrier::new(cli_ops.get_flag("no-wait")); config.accounts.len()];
     let accounts_futures = config
         .accounts
