@@ -40,7 +40,7 @@ where
 #[derive(Debug)]
 pub struct CliOpts {
     /// How to poll the ACME server while waiting for each step.
-    pub polling: acme::Polling,
+    pub polling: acme::PollingConf,
     /// Renew certificates even if they are not about to expire.
     pub force_renew: bool,
 }

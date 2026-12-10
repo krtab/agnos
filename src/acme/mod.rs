@@ -105,7 +105,7 @@ const FOREVER: Duration = Duration::from_secs(365 * 24 * 3600);
 
 /// How to poll the ACME server while waiting for it to do something.
 #[derive(Debug, Clone, Copy)]
-pub struct Polling {
+pub struct PollingConf {
     /// Time between two polls, unless the server asks to wait longer
     pub interval: Duration,
     /// Time after which to give up
@@ -310,12 +310,12 @@ fn location(rsp: &reqwest::Response) -> anyhow::Result<&str> {
 ///   to be fetched again. The first object for which it is false is returned,
 ///   for the caller to tell success from failure.
 async fn poll<T: DeserializeOwned>(
-    polling: Polling,
+    polling: PollingConf,
     first_retry_after: Option<Duration>,
     mut fetch: impl AsyncFnMut() -> anyhow::Result<reqwest::Response>,
     pending: impl Fn(&T) -> bool,
 ) -> anyhow::Result<T> {
-    let Polling { interval, timeout } = polling;
+    let PollingConf { interval, timeout } = polling;
     let deadline = Instant::now() + timeout.min(FOREVER);
     let mut asked = first_retry_after;
     loop {
@@ -436,7 +436,7 @@ impl Account {
 
     /// Tell the server that the DNS-01 challenge of `auth` is ready to be
     /// validated, and wait for `auth` to be valid.
-    pub async fn validate(&self, auth: &Authorization, polling: Polling) -> anyhow::Result<()> {
+    pub async fn validate(&self, auth: &Authorization, polling: PollingConf) -> anyhow::Result<()> {
         let challenge = auth.dns_challenge()?;
         let rsp = self.post(&challenge.url, Some(&json!({}))).await?;
         let auth = poll(
@@ -486,7 +486,7 @@ impl Order {
         &mut self,
         pending: &[Status],
         retry_after: Option<Duration>,
-        polling: Polling,
+        polling: PollingConf,
     ) -> anyhow::Result<()> {
         if pending.contains(&self.state.status) {
             self.state = poll(
@@ -512,14 +512,14 @@ impl Order {
 
     /// Wait for the order to be ready to be finalized, once all its
     /// authorizations are valid.
-    pub async fn wait_ready(&mut self, polling: Polling) -> anyhow::Result<()> {
+    pub async fn wait_ready(&mut self, polling: PollingConf) -> anyhow::Result<()> {
         self.wait_while(&[Status::Pending], None, polling).await?;
         self.check_status(Status::Ready)
     }
 
     /// Request the certificate for the private key `pkey`, and wait for it
     /// to be issued.
-    pub async fn finalize(&mut self, pkey: &PKey<Private>, polling: Polling) -> anyhow::Result<()> {
+    pub async fn finalize(&mut self, pkey: &PKey<Private>, polling: PollingConf) -> anyhow::Result<()> {
         // The domains of the order rather than the requested ones: the server
         // may have normalized them (e.g. lowercased or deduplicated).
         let csr = csr::gen_csr(pkey, &self.state.identifiers)?;
@@ -584,7 +584,7 @@ mod tests {
         let start = Instant::now();
         let mut fetches = Vec::new();
         let res = poll(
-            Polling { interval, timeout },
+            PollingConf { interval, timeout },
             first_retry_after,
             async || {
                 fetches.push(start.elapsed().as_secs());

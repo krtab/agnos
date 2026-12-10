@@ -161,7 +161,7 @@ async fn main() -> anyhow::Result<()> {
     let poll_interval: u64 = *cli_ops.get_one("poll-interval").unwrap();
     let timeout: u64 = *cli_ops.get_one("timeout").unwrap();
     let cli_opts = Arc::new(CliOpts {
-        polling: acme::Polling {
+        polling: acme::PollingConf {
             interval: Duration::from_secs(poll_interval),
             timeout: Duration::from_secs(timeout),
         },
