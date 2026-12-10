@@ -360,20 +360,19 @@ pub struct Account {
 }
 
 impl Account {
-    /// Find the account of `key` on the server, or create it with the given
-    /// `contact` URLs (e.g. "mailto:admin@example.org") if there is none,
-    /// agreeing to the terms of service.
+    /// Find the account of `key` on the server, or create it with `email` as
+    /// contact if there is none, agreeing to the terms of service.
     ///
     /// The key can be an RSA, ECDSA P-256 or ECDSA P-384 key.
     pub async fn new(
         directory: Arc<Directory>,
         key: PKey<Private>,
-        contact: &[String],
+        email: &str,
     ) -> anyhow::Result<Self> {
         let key = AccountKey::new(key)?;
         let payload = json!({
             "termsOfServiceAgreed": true,
-            "contact": contact,
+            "contact": [format!("mailto:{email}")],
         });
         let rsp = directory
             .post(&key, None, &directory.urls.new_account, Some(&payload))

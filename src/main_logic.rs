@@ -86,14 +86,7 @@ pub async fn process_config_account(
             Some(buf) => openssl::pkey::PKey::private_key_from_pem(&buf)?,
         }
     };
-    let account = Arc::new(
-        acme::Account::new(
-            acme_dir,
-            priv_key,
-            &[format!("mailto:{}", config_account.email)],
-        )
-        .await?,
-    );
+    let account = Arc::new(acme::Account::new(acme_dir, priv_key, &config_account.email).await?);
     let barriers = vec![barrier; config_account.certificates.len()];
     let certs_fut = config_account
         .certificates
