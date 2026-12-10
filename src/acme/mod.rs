@@ -33,10 +33,11 @@
 //! 5. **Finalization.** Once all its authorizations are valid, the order is
 //!    ready. The client sends a certificate signing request (CSR) for the
 //!    domain names, signed with the private key of the certificate, which
-//!    never leaves the client. The server then issues the certificate. See
-//!    [`Order::wait_ready`] and [`Order::finalize`].
+//!    never leaves the client. The server then issues the certificate.
 //! 6. **Download.** The order then points to the certificate chain, which is
-//!    downloaded. See [`Order::certificate`].
+//!    downloaded.
+//!
+//! [`Order::finalize`] goes through steps 5 and 6.
 //!
 //! Some mechanisms apply to all requests:
 //!
@@ -55,7 +56,7 @@
 //! - **Polling.** Validating a challenge and issuing a certificate happen
 //!   asynchronously: the client polls the authorization or order until its
 //!   status changes, waiting as long as the server asks with `Retry-After`
-//!   headers. See [`Polling`] and [`Status`].
+//!   headers. See [`PollingConf`] and [`Status`].
 //!
 //! [RFC 8555]: https://www.rfc-editor.org/rfc/rfc8555
 
