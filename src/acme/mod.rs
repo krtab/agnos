@@ -295,6 +295,20 @@ fn location(rsp: &reqwest::Response) -> anyhow::Result<&str> {
 /// honors `first_retry_after`, taken from the response that started the
 /// polled operation. The last fetch happens at the deadline, unless the
 /// server asks to wait past it.
+///
+/// # Arguments
+///
+/// - `polling`: The polling interval, never shortened by the server, and
+///   the timeout after which to give up, counted from the call.
+/// - `first_retry_after`: The `Retry-After` of the response that started the
+///   polled operation (e.g. finalizing an order), if any: how long the server
+///   asks to wait before the first fetch.
+/// - `fetch`: Sends the request reading the polled object, typically a
+///   POST-as-GET of its URL. `poll` reads the `Retry-After` of the response
+///   and parses its JSON body into a `T`.
+/// - `pending`: Whether the object is still in a transient state, i.e. needs
+///   to be fetched again. The first object for which it is false is returned,
+///   for the caller to tell success from failure.
 async fn poll<T: DeserializeOwned>(
     polling: Polling,
     first_retry_after: Option<Duration>,
