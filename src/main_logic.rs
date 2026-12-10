@@ -86,20 +86,14 @@ pub async fn process_config_account(
             Some(buf) => openssl::pkey::PKey::private_key_from_pem(&buf)?,
         }
     };
-    let account = Arc::new(acme::Account::new(acme_dir, priv_key, &config_account.email).await?);
+    let account = acme::Account::new(acme_dir, priv_key, &config_account.email).await?;
     let barriers = vec![barrier; config_account.certificates.len()];
     let certs_fut = config_account
         .certificates
         .into_iter()
         .zip(barriers)
         .map(|(cert, barrier)| {
-            process_config_certificate(
-                cert,
-                account.clone(),
-                handle.clone(),
-                barrier,
-                cli_opts.clone(),
-            )
+            process_config_certificate(cert, &account, handle.clone(), barrier, cli_opts.clone())
         });
     for res in join_all(certs_fut).await.into_iter() {
         res?;
@@ -249,7 +243,7 @@ async fn chain_is_fresh(
 #[instrument(name = "", level="debug",skip_all,fields(cert = %config_cert.fullchain_output_file.display()))]
 pub async fn process_config_certificate(
     config_cert: config::Certificate,
-    account: Arc<acme::Account>,
+    account: &acme::Account,
     handle: DnsChallenges,
     barrier: Barrier,
     cli_opts: Arc<CliOpts>,
@@ -282,7 +276,6 @@ pub async fn process_config_certificate(
         |(n_auth, auth)| {
             let handle = handle.clone();
             let barrier = barrier.clone();
-            let account = account.clone();
             let span = debug_span!("",domain = %auth.identifier.value, wildcard = auth.wildcard);
             async move {
                 tracing::debug!("Processing authorization {}/{}", n_auth + 1, n_auth_total);

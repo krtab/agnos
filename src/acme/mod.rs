@@ -392,10 +392,7 @@ impl Account {
     }
 
     /// Ask the server for a certificate for `domains`.
-    pub async fn new_order(
-        self: &Arc<Self>,
-        mut domains: Vec<Uncased<'static>>,
-    ) -> anyhow::Result<Order> {
+    pub async fn new_order(&self, mut domains: Vec<Uncased<'static>>) -> anyhow::Result<Order<'_>> {
         domains.sort();
         domains.dedup();
         let identifiers: Vec<_> = domains
@@ -425,7 +422,7 @@ impl Account {
             bail!("The ACME server created an order for other domains than the requested ones");
         }
         Ok(Order {
-            account: self.clone(),
+            account: self,
             url,
             state,
         })
@@ -472,13 +469,13 @@ impl Account {
 }
 
 /// An order for a certificate.
-pub struct Order {
-    account: Arc<Account>,
+pub struct Order<'a> {
+    account: &'a Account,
     url: String,
     state: OrderState,
 }
 
-impl Order {
+impl Order<'_> {
     /// Fetch the authorizations of the order.
     pub async fn authorizations(&self) -> anyhow::Result<Vec<Authorization>> {
         let mut auths = Vec::with_capacity(self.state.authorizations.len());
