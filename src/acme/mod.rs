@@ -204,10 +204,11 @@ impl Directory {
                 retry_nonce = fresh_nonce;
                 continue;
             }
+            let mut err = anyhow::Error::new(problem).context(format!("ACME request to {url}"));
             if let Some(delay) = retry_after {
                 if delay <= MAX_RETRY_AFTER && busy_retries < BUSY_RETRIES {
                     tracing::info!(
-                        "ACME request failed ({problem}), retrying in {}s as the server asks.",
+                        "{err:#}, retrying in {}s as the server asks.",
                         delay.as_secs()
                     );
                     busy_retries += 1;
@@ -215,16 +216,13 @@ impl Directory {
                     retry_nonce = fresh_nonce;
                     continue;
                 }
-            }
-            if let Some(nonce) = fresh_nonce {
-                self.store_nonce(nonce);
-            }
-            let mut err = anyhow::Error::new(problem).context(format!("ACME request to {url}"));
-            if let Some(delay) = retry_after {
                 err = err.context(format!(
                     "The ACME server asks to retry in {}s",
                     delay.as_secs()
                 ));
+            }
+            if let Some(nonce) = fresh_nonce {
+                self.store_nonce(nonce);
             }
             return Err(err);
         }
