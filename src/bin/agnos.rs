@@ -209,7 +209,7 @@ async fn main() -> anyhow::Result<()> {
     if let Some(cert_path) = cli_ops.get_one::<String>("acme-serv-ca") {
         let file_content = std::fs::read(cert_path)?;
         let certif = Certificate::from_pem(&file_content)?;
-        http_client_bldr = http_client_bldr.add_root_certificate(certif);
+        http_client_bldr = http_client_bldr.tls_certs_merge([certif]);
     }
     let acme_dir = Arc::new(acme::Directory::new(http_client_bldr.build()?, &acme_url).await?);
     // See "Why challenge validations are synchronized" at the end of

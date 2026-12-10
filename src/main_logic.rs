@@ -92,7 +92,7 @@ pub async fn process_config_account(
         acme::Account::new(
             acme_dir,
             priv_key,
-            vec![format!("mailto:{}", config_account.email)],
+            &[format!("mailto:{}", config_account.email)],
         )
         .await?,
     );

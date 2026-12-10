@@ -18,19 +18,21 @@ const MAX_COMMON_NAME: usize = 64;
 /// The common name is the first domain short enough to be one, if any: ACME
 /// servers only consider the subject alternative names.
 pub(super) fn gen_csr(pkey: &PKey<Private>, identifiers: &[Identifier]) -> anyhow::Result<X509Req> {
-    let domains: Vec<&str> = identifiers.iter().map(|id| id.value.as_str()).collect();
-    if domains.is_empty() {
+    if identifiers.is_empty() {
         bail!("At least one domain name needs to be supplied");
     }
     let mut builder = X509Req::builder()?;
     let mut name = X509NameBuilder::new()?;
-    if let Some(cn) = domains.iter().find(|d| d.len() <= MAX_COMMON_NAME) {
-        name.append_entry_by_nid(Nid::COMMONNAME, cn)?;
+    if let Some(cn) = identifiers
+        .iter()
+        .find(|id| id.value.len() <= MAX_COMMON_NAME)
+    {
+        name.append_entry_by_nid(Nid::COMMONNAME, &cn.value)?;
     }
     builder.set_subject_name(&name.build())?;
     let mut san = SubjectAlternativeName::new();
-    for domain in &domains {
-        san.dns(domain);
+    for id in identifiers {
+        san.dns(&id.value);
     }
     let mut extensions = Stack::new()?;
     extensions.push(san.build(&builder.x509v3_context(None))?)?;

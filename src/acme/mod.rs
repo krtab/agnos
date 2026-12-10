@@ -122,7 +122,7 @@ impl Directory {
     /// Fetch the directory at `url`, using `http` for all requests to the
     /// server.
     pub async fn new(http: reqwest::Client, url: &str) -> anyhow::Result<Self> {
-        let urls = async { parse_json(http.get(url).send().await?.error_for_status()?).await }
+        let urls = async { http.get(url).send().await?.error_for_status()?.json().await }
             .await
             .with_context(|| format!("Fetching the ACME directory at {url}"))?;
         Ok(Self {
@@ -289,41 +289,32 @@ fn domain_set<'a>(domains: impl IntoIterator<Item = &'a String>) -> BTreeSet<Str
         .collect()
 }
 
-/// Deserialize the JSON body of `rsp`.
-async fn parse_json<T: DeserializeOwned>(rsp: reqwest::Response) -> anyhow::Result<T> {
-    let url = rsp.url().clone();
-    let body = rsp.bytes().await?;
-    serde_json::from_slice(&body).with_context(|| format!("Parsing the response from {url}"))
-}
-
 /// The `Location` header of `rsp`, the URL of the object it created.
-fn location(rsp: &reqwest::Response) -> anyhow::Result<String> {
+fn location(rsp: &reqwest::Response) -> anyhow::Result<&str> {
     rsp.headers()
         .get(LOCATION)
         .and_then(|v| v.to_str().ok())
-        .map(str::to_owned)
         .ok_or_else(|| anyhow!("No Location header in the response from {}", rsp.url()))
 }
 
-/// Repeatedly wait and `fetch` a value, until it is no longer `pending`.
+/// Repeatedly wait and `fetch` an object, until it is no longer `pending`.
 ///
 /// Each wait is the polling interval, or longer if the server asks so with
 /// a `Retry-After` header (RFC 8555, sections 7.4 and 7.5.1). The first wait
-/// honors `retry_after`, taken from the response that started the polled
-/// operation. The last fetch happens at the deadline, unless the server asks
-/// to wait past it.
-async fn poll<T>(
+/// honors `first_retry_after`, taken from the response that started the
+/// polled operation. The last fetch happens at the deadline, unless the
+/// server asks to wait past it.
+async fn poll<T: DeserializeOwned>(
     polling: Polling,
-    mut retry_after: Option<Duration>,
-    mut fetch: impl AsyncFnMut() -> anyhow::Result<(T, Option<Duration>)>,
+    first_retry_after: Option<Duration>,
+    mut fetch: impl AsyncFnMut() -> anyhow::Result<reqwest::Response>,
     pending: impl Fn(&T) -> bool,
 ) -> anyhow::Result<T> {
     let Polling { interval, timeout } = polling;
     let deadline = Instant::now() + timeout.min(FOREVER);
+    let mut asked = first_retry_after;
     loop {
-        let delay = retry_after
-            .map_or(interval, |r| r.max(interval))
-            .min(FOREVER);
+        let delay = asked.map_or(interval, |r| r.max(interval)).min(FOREVER);
         let mut wake = Instant::now() + delay;
         let last = wake >= deadline;
         if last {
@@ -337,8 +328,9 @@ async fn poll<T>(
             wake = deadline;
         }
         tokio::time::sleep_until(wake).await;
-        let (value, next_retry_after) = fetch().await?;
-        retry_after = next_retry_after;
+        let rsp = fetch().await?;
+        asked = retry_after(rsp.headers());
+        let value = rsp.json().await?;
         if !pending(&value) {
             return Ok(value);
         }
@@ -365,7 +357,7 @@ impl Account {
     pub async fn new(
         directory: Arc<Directory>,
         key: PKey<Private>,
-        contact: Vec<String>,
+        contact: &[String],
     ) -> anyhow::Result<Self> {
         let key = AccountKey::new(key)?;
         let payload = json!({
@@ -375,7 +367,7 @@ impl Account {
         let rsp = directory
             .post(&key, None, &directory.urls.new_account, Some(&payload))
             .await?;
-        let url = location(&rsp)?;
+        let url = location(&rsp)?.to_owned();
         Ok(Self {
             directory,
             key,
@@ -389,12 +381,9 @@ impl Account {
             .await
     }
 
-    /// Fetch the object at `url` with a POST-as-GET request, along with the
-    /// delay the server asks to wait before fetching it again, if any.
-    async fn get<T: DeserializeOwned>(&self, url: &str) -> anyhow::Result<(T, Option<Duration>)> {
-        let rsp = self.post(url, None).await?;
-        let retry_after = retry_after(rsp.headers());
-        Ok((parse_json(rsp).await?, retry_after))
+    /// Fetch the object at `url` with a POST-as-GET request.
+    async fn get<T: DeserializeOwned>(&self, url: &str) -> anyhow::Result<T> {
+        Ok(self.post(url, None).await?.json().await?)
     }
 
     /// Ask the server for a certificate for `domains`.
@@ -407,8 +396,8 @@ impl Account {
         let rsp = self
             .post(&self.directory.urls.new_order, Some(&payload))
             .await?;
-        let url = location(&rsp)?;
-        let state: OrderState = parse_json(rsp).await?;
+        let url = location(&rsp)?.to_owned();
+        let state: OrderState = rsp.json().await?;
         // The server may normalize the domains, e.g. lowercase them, but must
         // not order another set of them.
         let ordered = domain_set(state.identifiers.iter().map(|id| &id.value));
@@ -422,10 +411,10 @@ impl Account {
         })
     }
 
-    async fn authorization(&self, url: &str) -> anyhow::Result<(Authorization, Option<Duration>)> {
-        let (mut auth, retry_after): (Authorization, _) = self.get(url).await?;
+    async fn authorization(&self, url: &str) -> anyhow::Result<Authorization> {
+        let mut auth: Authorization = self.get(url).await?;
         auth.url = url.to_owned();
-        Ok((auth, retry_after))
+        Ok(auth)
     }
 
     /// The content of the TXT record for the DNS-01 challenge of `auth`.
@@ -441,8 +430,8 @@ impl Account {
         let auth = poll(
             polling,
             retry_after(rsp.headers()),
-            async || self.authorization(&auth.url).await,
-            |auth| auth.status == Status::Pending,
+            async || self.post(&auth.url, None).await,
+            |auth: &Authorization| auth.status == Status::Pending,
         )
         .await?;
         if auth.status != Status::Valid {
@@ -474,7 +463,7 @@ impl Order {
     pub async fn authorizations(&self) -> anyhow::Result<Vec<Authorization>> {
         let mut auths = Vec::with_capacity(self.state.authorizations.len());
         for url in &self.state.authorizations {
-            auths.push(self.account.authorization(url).await?.0);
+            auths.push(self.account.authorization(url).await?);
         }
         Ok(auths)
     }
@@ -491,7 +480,7 @@ impl Order {
             self.state = poll(
                 polling,
                 retry_after,
-                async || self.account.get(&self.url).await,
+                async || self.account.post(&self.url, None).await,
                 |state: &OrderState| pending.contains(&state.status),
             )
             .await?;
@@ -528,7 +517,7 @@ impl Order {
             .post(&self.state.finalize, Some(&payload))
             .await?;
         let retry_after = retry_after(rsp.headers());
-        self.state = parse_json(rsp).await?;
+        self.state = rsp.json().await?;
         // The order should now be processing, but a server lagging behind may
         // still report it as ready (or pending).
         let pending = [Status::Pending, Status::Ready, Status::Processing];
@@ -587,9 +576,13 @@ mod tests {
             first_retry_after,
             async || {
                 fetches.push(start.elapsed().as_secs());
-                Ok((fetches.len(), retry_after))
+                let mut rsp = http::Response::builder();
+                if let Some(delay) = retry_after {
+                    rsp = rsp.header(RETRY_AFTER, delay.as_secs());
+                }
+                Ok(rsp.body(fetches.len().to_string()).unwrap().into())
             },
-            |&n| n <= pending_fetches,
+            |&n: &usize| n <= pending_fetches,
         )
         .await;
         (res, fetches)
