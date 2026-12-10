@@ -26,8 +26,12 @@ let
   test-script = pkgs.writeShellScriptBin "agnos-test-script" 
   ''
     set -xve
-    trap "trap - SIGTERM; [ -n \"$(jobs -p)\" ] && kill -- -$$" SIGINT SIGTERM EXIT
     PEBBLE_VA_NOSLEEP=1 ${pkgs.pebble}/bin/pebble -config ${pebble_config} -strict -dnsserver 127.0.0.1:8053 &
+    PEBBLE_PID=$!
+    # Stop pebble however the script ends, so that it does not keep the
+    # ports busy for the next run. Signals go through exit to run the trap.
+    trap 'kill $PEBBLE_PID 2>/dev/null || true' EXIT
+    trap 'exit 130' INT TERM
     export CARGO_TARGET_DIR=target_nix_test
     ${pkgs.cargo}/bin/cargo build
     OLDWORKDIR=$(pwd)
