@@ -63,7 +63,7 @@ mod csr;
 mod jws;
 mod types;
 
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -75,6 +75,7 @@ use reqwest::StatusCode;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use tokio::time::Instant;
+use uncased::{Uncased, UncasedStr};
 
 use jws::{b64, AccountKey};
 pub use types::{Authorization, Identifier, Status};
@@ -281,14 +282,6 @@ fn truncate(s: &str, max: usize) -> &str {
     &s[..end]
 }
 
-/// The set of `domains`, lowercased as domain names are case-insensitive.
-fn domain_set<'a>(domains: impl IntoIterator<Item = &'a String>) -> BTreeSet<String> {
-    domains
-        .into_iter()
-        .map(|d| d.to_ascii_lowercase())
-        .collect()
-}
-
 /// The `Location` header of `rsp`, the URL of the object it created.
 fn location(rsp: &reqwest::Response) -> anyhow::Result<&str> {
     rsp.headers()
@@ -387,7 +380,7 @@ impl Account {
     }
 
     /// Ask the server for a certificate for `domains`.
-    pub async fn new_order(self: &Arc<Self>, domains: &[String]) -> anyhow::Result<Order> {
+    pub async fn new_order(self: &Arc<Self>, domains: &[Uncased<'_>]) -> anyhow::Result<Order> {
         let identifiers: Vec<_> = domains
             .iter()
             .map(|d| json!({"type": "dns", "value": d}))
@@ -399,10 +392,17 @@ impl Account {
         let url = location(&rsp)?.to_owned();
         let state: OrderState = rsp.json().await?;
         // The server may normalize the domains, e.g. lowercase them, but must
-        // not order another set of them.
-        let ordered = domain_set(state.identifiers.iter().map(|id| &id.value));
-        if ordered != domain_set(domains) {
-            bail!("The ACME server created an order for other domains: {ordered:?}");
+        // not leave any out.
+        let ordered: HashSet<&UncasedStr> = state
+            .identifiers
+            .iter()
+            .map(|id| id.value.as_uncased_str())
+            .collect();
+        if let Some(missing) = domains
+            .iter()
+            .find(|d| !ordered.contains(d.as_uncased_str()))
+        {
+            bail!("The ACME server created an order without {missing}");
         }
         Ok(Order {
             account: self.clone(),

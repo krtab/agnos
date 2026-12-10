@@ -274,9 +274,13 @@ pub async fn process_config_certificate(
         return Ok(());
     }
     tracing::debug!("Building order...");
-    let domains: Vec<String> = config_cert.domains.iter().map(|d| d.to_string()).collect();
-    let cert_domains = domains.join(", ");
-    let mut order = account.new_order(&domains).await?;
+    let cert_domains = config_cert
+        .domains
+        .iter()
+        .map(|d| d.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut order = account.new_order(&config_cert.domains).await?;
 
     tracing::debug!("Obtaining authorizations");
     let authorizations = order.authorizations().await?;

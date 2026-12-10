@@ -5,6 +5,7 @@ use std::fmt;
 
 use anyhow::anyhow;
 use serde::Deserialize;
+use uncased::Uncased;
 
 /// URLs of the ACME directory.
 #[derive(Debug, Deserialize)]
@@ -60,8 +61,8 @@ pub(super) struct OrderState {
 /// The identifier of an order or authorization.
 #[derive(Debug, Deserialize)]
 pub struct Identifier {
-    /// The domain name
-    pub value: String,
+    /// The domain name, case-insensitive
+    pub value: Uncased<'static>,
 }
 
 /// An authorization (RFC 8555, section 7.1.4).

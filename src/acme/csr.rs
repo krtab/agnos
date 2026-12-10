@@ -27,12 +27,12 @@ pub(super) fn gen_csr(pkey: &PKey<Private>, identifiers: &[Identifier]) -> anyho
         .iter()
         .find(|id| id.value.len() <= MAX_COMMON_NAME)
     {
-        name.append_entry_by_nid(Nid::COMMONNAME, &cn.value)?;
+        name.append_entry_by_nid(Nid::COMMONNAME, cn.value.as_str())?;
     }
     builder.set_subject_name(&name.build())?;
     let mut san = SubjectAlternativeName::new();
     for id in identifiers {
-        san.dns(&id.value);
+        san.dns(id.value.as_str());
     }
     let mut extensions = Stack::new()?;
     extensions.push(san.build(&builder.x509v3_context(None))?)?;
