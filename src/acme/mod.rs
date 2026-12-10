@@ -114,6 +114,8 @@ pub struct PollingConf {
 /// An ACME server, identified by its directory URL.
 pub struct Directory {
     http: reqwest::Client,
+    /// How to poll the server while waiting for it
+    polling: PollingConf,
     urls: DirectoryUrls,
     /// Unused nonces returned by the server
     nonces: Mutex<Vec<String>>,
@@ -121,13 +123,18 @@ pub struct Directory {
 
 impl Directory {
     /// Fetch the directory at `url`, using `http` for all requests to the
-    /// server.
-    pub async fn new(http: reqwest::Client, url: &str) -> anyhow::Result<Self> {
+    /// server, and `polling` while waiting for it.
+    pub async fn new(
+        http: reqwest::Client,
+        url: &str,
+        polling: PollingConf,
+    ) -> anyhow::Result<Self> {
         let urls = async { http.get(url).send().await?.error_for_status()?.json().await }
             .await
             .with_context(|| format!("Fetching the ACME directory at {url}"))?;
         Ok(Self {
             http,
+            polling,
             urls,
             nonces: Mutex::new(Vec::new()),
         })
@@ -443,11 +450,11 @@ impl Account {
 
     /// Tell the server that the DNS-01 challenge of `auth` is ready to be
     /// validated, and wait for `auth` to be valid.
-    pub async fn validate(&self, auth: &Authorization, polling: PollingConf) -> anyhow::Result<()> {
+    pub async fn validate(&self, auth: &Authorization) -> anyhow::Result<()> {
         let challenge = auth.dns_challenge()?;
         let rsp = self.post(&challenge.url, Some(&json!({}))).await?;
         let auth = poll(
-            polling,
+            self.directory.polling,
             retry_after(rsp.headers()),
             async || self.post(&auth.url, None).await,
             |auth: &Authorization| auth.status == Status::Pending,
@@ -493,11 +500,10 @@ impl Order {
         &mut self,
         pending: &[Status],
         retry_after: Option<Duration>,
-        polling: PollingConf,
     ) -> anyhow::Result<()> {
         if pending.contains(&self.state.status) {
             self.state = poll(
-                polling,
+                self.account.directory.polling,
                 retry_after,
                 async || self.account.post(&self.url, None).await,
                 |state: &OrderState| pending.contains(&state.status),
@@ -519,18 +525,14 @@ impl Order {
 
     /// Wait for the order to be ready to be finalized, once all its
     /// authorizations are valid.
-    pub async fn wait_ready(&mut self, polling: PollingConf) -> anyhow::Result<()> {
-        self.wait_while(&[Status::Pending], None, polling).await?;
+    pub async fn wait_ready(&mut self) -> anyhow::Result<()> {
+        self.wait_while(&[Status::Pending], None).await?;
         self.check_status(Status::Ready)
     }
 
     /// Request the certificate for the private key `pkey`, and wait for it
     /// to be issued.
-    pub async fn finalize(
-        &mut self,
-        pkey: &PKey<Private>,
-        polling: PollingConf,
-    ) -> anyhow::Result<()> {
+    pub async fn finalize(&mut self, pkey: &PKey<Private>) -> anyhow::Result<()> {
         // The domains of the order rather than the requested ones: the server
         // may have normalized them (e.g. lowercased or deduplicated).
         let csr = csr::gen_csr(pkey, &self.state.identifiers)?;
@@ -544,7 +546,7 @@ impl Order {
         // The order should now be processing, but a server lagging behind may
         // still report it as ready (or pending).
         let pending = [Status::Pending, Status::Ready, Status::Processing];
-        self.wait_while(&pending, retry_after, polling).await?;
+        self.wait_while(&pending, retry_after).await?;
         self.check_status(Status::Valid)
     }
 

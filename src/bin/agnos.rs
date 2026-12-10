@@ -160,11 +160,11 @@ async fn main() -> anyhow::Result<()> {
 
     let poll_interval: u64 = *cli_ops.get_one("poll-interval").unwrap();
     let timeout: u64 = *cli_ops.get_one("timeout").unwrap();
+    let polling = acme::PollingConf {
+        interval: Duration::from_secs(poll_interval),
+        timeout: Duration::from_secs(timeout),
+    };
     let cli_opts = Arc::new(CliOpts {
-        polling: acme::PollingConf {
-            interval: Duration::from_secs(poll_interval),
-            timeout: Duration::from_secs(timeout),
-        },
         force_renew: cli_ops.get_flag("force-renew"),
     });
 
@@ -211,7 +211,8 @@ async fn main() -> anyhow::Result<()> {
         let certif = Certificate::from_pem(&file_content)?;
         http_client_bldr = http_client_bldr.tls_certs_merge([certif]);
     }
-    let acme_dir = Arc::new(acme::Directory::new(http_client_bldr.build()?, &acme_url).await?);
+    let acme_dir =
+        Arc::new(acme::Directory::new(http_client_bldr.build()?, &acme_url, polling).await?);
     // See "Why challenge validations are synchronized" at the end of
     // `main_logic.rs`.
     let barriers = vec![Barrier::new(cli_ops.get_flag("no-wait")); config.accounts.len()];

@@ -39,8 +39,6 @@ where
 /// Options given on the command line.
 #[derive(Debug)]
 pub struct CliOpts {
-    /// How to poll the ACME server while waiting for each step.
-    pub polling: acme::PollingConf,
     /// Renew certificates even if they are not about to expire.
     pub force_renew: bool,
 }
@@ -291,7 +289,6 @@ pub async fn process_config_certificate(
         |(n_auth, auth)| {
             let handle = handle.clone();
             let barrier = barrier.clone();
-            let cli_opts = cli_opts.clone();
             let account = account.clone();
             let span = debug_span!("",domain = %auth.identifier.value, wildcard = auth.wildcard);
             async move {
@@ -314,12 +311,9 @@ pub async fn process_config_certificate(
                 // see "Why challenge validations are synchronized" below.
                 barrier.wait().await;
                 tracing::debug!("Requesting challenge validation from acme server.");
-                account
-                    .validate(&auth, cli_opts.polling)
-                    .await
-                    .with_context(|| {
-                        format!("Validating the challenge for {}", auth.identifier.value)
-                    })?;
+                account.validate(&auth).await.with_context(|| {
+                    format!("Validating the challenge for {}", auth.identifier.value)
+                })?;
                 Ok(())
             }
             .instrument(span)
@@ -332,7 +326,7 @@ pub async fn process_config_certificate(
     }
     tracing::info!("Waiting for order to be ready on ACME server.");
     order
-        .wait_ready(cli_opts.polling)
+        .wait_ready()
         .await
         .with_context(|| format!("Waiting for the order for {cert_domains} to be ready"))?;
 
@@ -362,7 +356,7 @@ pub async fn process_config_certificate(
     };
     tracing::info!("Waiting for certificate signature by the ACME server.");
     order
-        .finalize(&pkey, cli_opts.polling)
+        .finalize(&pkey)
         .await
         .with_context(|| format!("Waiting for the certificate for {cert_domains} to be issued"))?;
     tracing::info!("Downloading certificate.");
