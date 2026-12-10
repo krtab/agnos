@@ -519,7 +519,11 @@ impl Order {
 
     /// Request the certificate for the private key `pkey`, and wait for it
     /// to be issued.
-    pub async fn finalize(&mut self, pkey: &PKey<Private>, polling: PollingConf) -> anyhow::Result<()> {
+    pub async fn finalize(
+        &mut self,
+        pkey: &PKey<Private>,
+        polling: PollingConf,
+    ) -> anyhow::Result<()> {
         // The domains of the order rather than the requested ones: the server
         // may have normalized them (e.g. lowercased or deduplicated).
         let csr = csr::gen_csr(pkey, &self.state.identifiers)?;
