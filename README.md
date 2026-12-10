@@ -130,7 +130,7 @@ setcap 'cap_net_bind_service=+ep' agnos
 
 ## 4.1. Let's Encrypt accounts
 
-Let's Encrypt accounts are identified by an e-mail address and a private RSA key. To generate such a key, use the following command:
+Let's Encrypt accounts are identified by an e-mail address and a private key, RSA or ECDSA (P-256 or P-384). To generate an RSA key, use the following command:
 
 ```shell
 openssl genrsa 2048 > /path/to/store/the/key.pem
@@ -140,6 +140,12 @@ or if you prefer a larger key:
 
 ```shell
 openssl genrsa 4096 > /path/to/store/the/key.pem
+```
+
+or for an ECDSA P-256 key:
+
+```shell
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 > /path/to/store/the/key.pem
 ```
 
 Alternatively, you can use the provided `agnos-generate-accounts-keys` binary to automatically generate private keys for the accounts listed in the configuration file.
