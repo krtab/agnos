@@ -245,7 +245,7 @@ _acme-challenge.another.examp.le    NS      agnos-ns.doma.in
 
 ## 4.4. Running agnos
 
-`agnos` takes a single command line argument, the path to its configuration file, and a few optional flags: `--no-staging` to use Let's Encrypt production server, `--debug` to display more debug information, `--quiet` (or `-q`) to only display warnings and errors, `--force-renew` to renew all certificates, `--poll-interval <seconds>` to change how often the ACME server is polled while waiting for it (5 seconds by default), and `--timeout <seconds>` to change how long agnos waits for each step, such as challenge validation or certificate issuance, before giving up (150 seconds by default). Help is available via `agnos --help`.
+`agnos` takes a single command line argument, the path to its configuration file, and a few optional flags: `--no-staging` to use Let's Encrypt production server, `--debug` to display more debug information, `--quiet` (or `-q`) to only display warnings and errors, `--color <auto|always|never>` to choose when to color the output, `--force-renew` to renew all certificates, `--poll-interval <seconds>` to change how often the ACME server is polled while waiting for it (5 seconds by default), and `--timeout <seconds>` to change how long agnos waits for each step, such as challenge validation or certificate issuance, before giving up (150 seconds by default). Help is available via `agnos --help`.
 
 When running, it checks whether the certificates of the full chain are going to expire in the next 30 days (by default), and only renew them in that case (or when their private key must be replaced, see above), so it is suitable to be used in a cron job.
 
