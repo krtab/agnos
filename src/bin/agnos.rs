@@ -44,6 +44,17 @@ async fn main() -> anyhow::Result<()> {
                 .action(ArgAction::SetTrue),
         )
         .arg(
+            Arg::new("quiet")
+                .short('q')
+                .long("quiet")
+                .conflicts_with("debug")
+                .help(
+                    "Only output warnings and errors, so that a successful \
+                    run prints nothing. Useful in cron jobs.",
+                )
+                .action(ArgAction::SetTrue),
+        )
+        .arg(
             Arg::new("no-staging")
                 .long("no-staging")
                 .help(
@@ -120,10 +131,10 @@ async fn main() -> anyhow::Result<()> {
         force_renew: cli_ops.get_flag("force-renew"),
     });
 
-    let debug_mode = cli_ops.get_flag("debug");
-
-    let tracing_filter = std::env::var("RUST_LOG").unwrap_or(if debug_mode {
+    let tracing_filter = std::env::var("RUST_LOG").unwrap_or(if cli_ops.get_flag("debug") {
         format!("info,{}=debug,hickory_server=off", env!("CARGO_CRATE_NAME"))
+    } else if cli_ops.get_flag("quiet") {
+        "warn,hickory_server=off".to_owned()
     } else {
         "info,hickory_server=off".to_owned()
     });

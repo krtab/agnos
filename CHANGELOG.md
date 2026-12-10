@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `--quiet` (`-q`) flag, to only output warnings and errors, so that a
+  successful run prints nothing.
+
 ## 0.1.2 - 2026-12-04
 
 The main addition of this release is the `key_type` certificate option, to
