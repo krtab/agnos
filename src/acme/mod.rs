@@ -236,6 +236,63 @@ impl Directory {
             return Err(err);
         }
     }
+
+    /// Repeatedly wait and `fetch` an object, until it is no longer
+    /// `pending`.
+    ///
+    /// Each wait is the polling interval of the directory, or longer if the
+    /// server asks so with a `Retry-After` header (RFC 8555, sections 7.4 and
+    /// 7.5.1). The first wait honors `first_retry_after`, taken from the
+    /// response that started the polled operation. Polling gives up after the
+    /// timeout of the directory, counted from the call: the last fetch happens
+    /// at that deadline, unless the server asks to wait past it.
+    ///
+    /// # Arguments
+    ///
+    /// - `first_retry_after`: The `Retry-After` of the response that started
+    ///   the polled operation (e.g. finalizing an order), if any: how long the
+    ///   server asks to wait before the first fetch.
+    /// - `fetch`: Sends the request reading the polled object, typically a
+    ///   POST-as-GET of its URL. `poll` reads the `Retry-After` of the
+    ///   response and parses its JSON body into a `T`.
+    /// - `pending`: Whether the object is still in a transient state, i.e.
+    ///   needs to be fetched again. The first object for which it is false is
+    ///   returned, for the caller to tell success from failure.
+    async fn poll<T: DeserializeOwned>(
+        &self,
+        first_retry_after: Option<Duration>,
+        mut fetch: impl AsyncFnMut() -> anyhow::Result<reqwest::Response>,
+        pending: impl Fn(&T) -> bool,
+    ) -> anyhow::Result<T> {
+        let PollingConf { interval, timeout } = self.polling;
+        let deadline = Instant::now() + timeout.min(FOREVER);
+        let mut asked = first_retry_after;
+        loop {
+            let delay = asked.map_or(interval, |r| r.max(interval)).min(FOREVER);
+            let mut wake = Instant::now() + delay;
+            let last = wake >= deadline;
+            if last {
+                if delay > interval {
+                    bail!(
+                        "The ACME server asks to wait {}s, past the {}s timeout",
+                        delay.as_secs(),
+                        timeout.as_secs()
+                    )
+                }
+                wake = deadline;
+            }
+            tokio::time::sleep_until(wake).await;
+            let rsp = fetch().await?;
+            asked = retry_after(rsp.headers());
+            let value = rsp.json().await?;
+            if !pending(&value) {
+                return Ok(value);
+            }
+            if last {
+                bail!("Timed out after {}s", timeout.as_secs())
+            }
+        }
+    }
 }
 
 /// The nonce returned in a response, to sign the next request with.
@@ -292,63 +349,6 @@ fn location(rsp: &reqwest::Response) -> anyhow::Result<&str> {
         .get(LOCATION)
         .and_then(|v| v.to_str().ok())
         .ok_or_else(|| anyhow!("No Location header in the response from {}", rsp.url()))
-}
-
-/// Repeatedly wait and `fetch` an object, until it is no longer `pending`.
-///
-/// Each wait is the polling interval, or longer if the server asks so with
-/// a `Retry-After` header (RFC 8555, sections 7.4 and 7.5.1). The first wait
-/// honors `first_retry_after`, taken from the response that started the
-/// polled operation. The last fetch happens at the deadline, unless the
-/// server asks to wait past it.
-///
-/// # Arguments
-///
-/// - `polling`: The polling interval, never shortened by the server, and
-///   the timeout after which to give up, counted from the call.
-/// - `first_retry_after`: The `Retry-After` of the response that started the
-///   polled operation (e.g. finalizing an order), if any: how long the server
-///   asks to wait before the first fetch.
-/// - `fetch`: Sends the request reading the polled object, typically a
-///   POST-as-GET of its URL. `poll` reads the `Retry-After` of the response
-///   and parses its JSON body into a `T`.
-/// - `pending`: Whether the object is still in a transient state, i.e. needs
-///   to be fetched again. The first object for which it is false is returned,
-///   for the caller to tell success from failure.
-async fn poll<T: DeserializeOwned>(
-    polling: PollingConf,
-    first_retry_after: Option<Duration>,
-    mut fetch: impl AsyncFnMut() -> anyhow::Result<reqwest::Response>,
-    pending: impl Fn(&T) -> bool,
-) -> anyhow::Result<T> {
-    let PollingConf { interval, timeout } = polling;
-    let deadline = Instant::now() + timeout.min(FOREVER);
-    let mut asked = first_retry_after;
-    loop {
-        let delay = asked.map_or(interval, |r| r.max(interval)).min(FOREVER);
-        let mut wake = Instant::now() + delay;
-        let last = wake >= deadline;
-        if last {
-            if delay > interval {
-                bail!(
-                    "The ACME server asks to wait {}s, past the {}s timeout",
-                    delay.as_secs(),
-                    timeout.as_secs()
-                )
-            }
-            wake = deadline;
-        }
-        tokio::time::sleep_until(wake).await;
-        let rsp = fetch().await?;
-        asked = retry_after(rsp.headers());
-        let value = rsp.json().await?;
-        if !pending(&value) {
-            return Ok(value);
-        }
-        if last {
-            bail!("Timed out after {}s", timeout.as_secs())
-        }
-    }
 }
 
 /// An ACME account.
@@ -453,13 +453,14 @@ impl Account {
     pub async fn validate(&self, auth: &Authorization) -> anyhow::Result<()> {
         let challenge = auth.dns_challenge()?;
         let rsp = self.post(&challenge.url, Some(&json!({}))).await?;
-        let auth = poll(
-            self.directory.polling,
-            retry_after(rsp.headers()),
-            async || self.post(&auth.url, None).await,
-            |auth: &Authorization| auth.status == Status::Pending,
-        )
-        .await?;
+        let auth = self
+            .directory
+            .poll(
+                retry_after(rsp.headers()),
+                async || self.post(&auth.url, None).await,
+                |auth: &Authorization| auth.status == Status::Pending,
+            )
+            .await?;
         if auth.status != Status::Valid {
             let errors: Vec<String> = auth
                 .challenges
@@ -502,13 +503,15 @@ impl Order {
         retry_after: Option<Duration>,
     ) -> anyhow::Result<()> {
         if pending.contains(&self.state.status) {
-            self.state = poll(
-                self.account.directory.polling,
-                retry_after,
-                async || self.account.post(&self.url, None).await,
-                |state: &OrderState| pending.contains(&state.status),
-            )
-            .await?;
+            self.state = self
+                .account
+                .directory
+                .poll(
+                    retry_after,
+                    async || self.account.post(&self.url, None).await,
+                    |state: &OrderState| pending.contains(&state.status),
+                )
+                .await?;
         }
         Ok(())
     }
@@ -596,20 +599,30 @@ mod tests {
     ) -> (anyhow::Result<usize>, Vec<u64>) {
         let start = Instant::now();
         let mut fetches = Vec::new();
-        let res = poll(
-            PollingConf { interval, timeout },
-            first_retry_after,
-            async || {
-                fetches.push(start.elapsed().as_secs());
-                let mut rsp = http::Response::builder();
-                if let Some(delay) = retry_after {
-                    rsp = rsp.header(RETRY_AFTER, delay.as_secs());
-                }
-                Ok(rsp.body(fetches.len().to_string()).unwrap().into())
+        let directory = Directory {
+            http: reqwest::Client::new(),
+            polling: PollingConf { interval, timeout },
+            urls: DirectoryUrls {
+                new_nonce: String::new(),
+                new_account: String::new(),
+                new_order: String::new(),
             },
-            |&n: &usize| n <= pending_fetches,
-        )
-        .await;
+            nonces: Mutex::new(Vec::new()),
+        };
+        let res = directory
+            .poll(
+                first_retry_after,
+                async || {
+                    fetches.push(start.elapsed().as_secs());
+                    let mut rsp = http::Response::builder();
+                    if let Some(delay) = retry_after {
+                        rsp = rsp.header(RETRY_AFTER, delay.as_secs());
+                    }
+                    Ok(rsp.body(fetches.len().to_string()).unwrap().into())
+                },
+                |&n: &usize| n <= pending_fetches,
+            )
+            .await;
         (res, fetches)
     }
 
