@@ -280,7 +280,7 @@ pub async fn process_config_certificate(
         .map(|d| d.as_str())
         .collect::<Vec<_>>()
         .join(", ");
-    let mut order = account.new_order(&config_cert.domains).await?;
+    let mut order = account.new_order(config_cert.domains).await?;
 
     tracing::debug!("Obtaining authorizations");
     let authorizations = order.authorizations().await?;

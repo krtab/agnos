@@ -63,7 +63,6 @@ mod csr;
 mod jws;
 mod types;
 
-use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -75,7 +74,7 @@ use reqwest::StatusCode;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use tokio::time::Instant;
-use uncased::{Uncased, UncasedStr};
+use uncased::Uncased;
 
 use jws::{b64, AccountKey};
 pub use types::{Authorization, Identifier, Status};
@@ -392,7 +391,12 @@ impl Account {
     }
 
     /// Ask the server for a certificate for `domains`.
-    pub async fn new_order(self: &Arc<Self>, domains: &[Uncased<'_>]) -> anyhow::Result<Order> {
+    pub async fn new_order(
+        self: &Arc<Self>,
+        mut domains: Vec<Uncased<'static>>,
+    ) -> anyhow::Result<Order> {
+        domains.sort();
+        domains.dedup();
         let identifiers: Vec<_> = domains
             .iter()
             .map(|d| json!({"type": "dns", "value": d}))
@@ -404,17 +408,20 @@ impl Account {
         let url = location(&rsp)?.to_owned();
         let state: OrderState = rsp.json().await?;
         // The server may normalize the domains, e.g. lowercase them, but must
-        // not leave any out.
-        let ordered: HashSet<&UncasedStr> = state
+        // order exactly the requested ones: each of the order's domains must
+        // have been requested, and there must be as many of them.
+        if let Some(id) = state
             .identifiers
             .iter()
-            .map(|id| id.value.as_uncased_str())
-            .collect();
-        if let Some(missing) = domains
-            .iter()
-            .find(|d| !ordered.contains(d.as_uncased_str()))
+            .find(|id| domains.binary_search(&id.value).is_err())
         {
-            bail!("The ACME server created an order without {missing}");
+            bail!(
+                "The ACME server created an order for {}, which was not requested",
+                id.value
+            );
+        }
+        if state.identifiers.len() != domains.len() {
+            bail!("The ACME server created an order for other domains than the requested ones");
         }
         Ok(Order {
             account: self.clone(),
