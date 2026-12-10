@@ -204,17 +204,17 @@ impl Directory {
                 retry_nonce = fresh_nonce;
                 continue;
             }
-            let retry_delay = retry_after
-                .filter(|&delay| delay <= MAX_RETRY_AFTER && busy_retries < BUSY_RETRIES);
-            if let Some(delay) = retry_delay {
-                tracing::info!(
-                    "ACME request failed ({problem}), retrying in {}s as the server asks.",
-                    delay.as_secs()
-                );
-                busy_retries += 1;
-                tokio::time::sleep(delay).await;
-                retry_nonce = fresh_nonce;
-                continue;
+            if let Some(delay) = retry_after {
+                if delay <= MAX_RETRY_AFTER && busy_retries < BUSY_RETRIES {
+                    tracing::info!(
+                        "ACME request failed ({problem}), retrying in {}s as the server asks.",
+                        delay.as_secs()
+                    );
+                    busy_retries += 1;
+                    tokio::time::sleep(delay).await;
+                    retry_nonce = fresh_nonce;
+                    continue;
+                }
             }
             if let Some(nonce) = fresh_nonce {
                 self.store_nonce(nonce);
