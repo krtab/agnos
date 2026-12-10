@@ -13,7 +13,6 @@ dependencies = [
  "futures-util",
  "hickory-proto",
  "hickory-server",
- "http",
  "httpdate",
  "openssl",
  "reqwest",
