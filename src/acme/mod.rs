@@ -495,10 +495,13 @@ impl Order {
         Ok(auths)
     }
 
-    /// Poll the order while its status is one of `pending`, waiting first
-    /// for `retry_after` if the server asked so.
-    async fn wait_while(
+    /// Wait for the order to reach the `expected` status: poll it while its
+    /// status is one of `pending`, waiting first for `retry_after` if the
+    /// server asked so, then fail with the order's error if it ended in
+    /// another status.
+    async fn wait_for(
         &mut self,
+        expected: Status,
         pending: &[Status],
         retry_after: Option<Duration>,
     ) -> anyhow::Result<()> {
@@ -513,10 +516,6 @@ impl Order {
                 )
                 .await?;
         }
-        Ok(())
-    }
-
-    fn check_status(&self, expected: Status) -> anyhow::Result<()> {
         if self.state.status != expected {
             match &self.state.error {
                 Some(error) => bail!("Order status is {:?}: {error}", self.state.status),
@@ -533,12 +532,9 @@ impl Order {
     /// Returns the certificate chain, in PEM format.
     pub async fn finalize(mut self, pkey: &PKey<Private>) -> anyhow::Result<Vec<u8>> {
         tracing::info!("Waiting for order to be ready on ACME server.");
-        async {
-            self.wait_while(&[Status::Pending], None).await?;
-            self.check_status(Status::Ready)
-        }
-        .await
-        .context("Waiting for the order to be ready")?;
+        self.wait_for(Status::Ready, &[Status::Pending], None)
+            .await
+            .context("Waiting for the order to be ready")?;
 
         tracing::info!("Waiting for certificate signature by the ACME server.");
         // The domains of the order rather than the requested ones: the server
@@ -554,12 +550,9 @@ impl Order {
         // The order should now be processing, but a server lagging behind may
         // still report it as ready (or pending).
         let pending = [Status::Pending, Status::Ready, Status::Processing];
-        async {
-            self.wait_while(&pending, retry_after).await?;
-            self.check_status(Status::Valid)
-        }
-        .await
-        .context("Waiting for the certificate to be issued")?;
+        self.wait_for(Status::Valid, &pending, retry_after)
+            .await
+            .context("Waiting for the certificate to be issued")?;
 
         tracing::info!("Downloading certificate.");
         self.download_certificate(pkey).await
