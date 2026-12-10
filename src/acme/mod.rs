@@ -525,16 +525,21 @@ impl Order {
         Ok(())
     }
 
-    /// Wait for the order to be ready to be finalized, once all its
-    /// authorizations are valid.
-    pub async fn wait_ready(&mut self) -> anyhow::Result<()> {
-        self.wait_while(&[Status::Pending], None).await?;
-        self.check_status(Status::Ready)
-    }
+    /// Obtain the certificate for the private key `pkey`, once all the
+    /// authorizations of the order are valid: wait for the order to be ready,
+    /// request the certificate, wait for it to be issued and download it.
+    ///
+    /// Returns the certificate chain, in PEM format.
+    pub async fn finalize(mut self, pkey: &PKey<Private>) -> anyhow::Result<Vec<u8>> {
+        tracing::info!("Waiting for order to be ready on ACME server.");
+        async {
+            self.wait_while(&[Status::Pending], None).await?;
+            self.check_status(Status::Ready)
+        }
+        .await
+        .context("Waiting for the order to be ready")?;
 
-    /// Request the certificate for the private key `pkey`, and wait for it
-    /// to be issued.
-    pub async fn finalize(&mut self, pkey: &PKey<Private>) -> anyhow::Result<()> {
+        tracing::info!("Waiting for certificate signature by the ACME server.");
         // The domains of the order rather than the requested ones: the server
         // may have normalized them (e.g. lowercased or deduplicated).
         let csr = csr::gen_csr(pkey, &self.state.identifiers)?;
@@ -548,13 +553,20 @@ impl Order {
         // The order should now be processing, but a server lagging behind may
         // still report it as ready (or pending).
         let pending = [Status::Pending, Status::Ready, Status::Processing];
-        self.wait_while(&pending, retry_after).await?;
-        self.check_status(Status::Valid)
+        async {
+            self.wait_while(&pending, retry_after).await?;
+            self.check_status(Status::Valid)
+        }
+        .await
+        .context("Waiting for the certificate to be issued")?;
+
+        tracing::info!("Downloading certificate.");
+        self.download_certificate(pkey).await
     }
 
     /// Download the certificate chain, in PEM format, once the order is
-    /// valid. `pkey` is the private key given to [`Order::finalize`].
-    pub async fn certificate(&self, pkey: &PKey<Private>) -> anyhow::Result<Vec<u8>> {
+    /// valid, checking that it is for `pkey`.
+    async fn download_certificate(&self, pkey: &PKey<Private>) -> anyhow::Result<Vec<u8>> {
         let url = self
             .state
             .certificate

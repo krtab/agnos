@@ -271,7 +271,7 @@ pub async fn process_config_certificate(
         .map(|d| d.as_str())
         .collect::<Vec<_>>()
         .join(", ");
-    let mut order = account.new_order(config_cert.domains).await?;
+    let order = account.new_order(config_cert.domains).await?;
 
     tracing::debug!("Obtaining authorizations");
     let authorizations = order.authorizations().await?;
@@ -317,12 +317,6 @@ pub async fn process_config_certificate(
     for res in authorizations_fut.await {
         res?
     }
-    tracing::info!("Waiting for order to be ready on ACME server.");
-    order
-        .wait_ready()
-        .await
-        .with_context(|| format!("Waiting for the order for {cert_domains} to be ready"))?;
-
     // Reuse the existing key if asked to and it is of the configured type,
     // unless renewal is forced, otherwise generate a new one, to be written
     // to disk.
@@ -347,13 +341,10 @@ pub async fn process_config_certificate(
             (pkey, Some(pem))
         }
     };
-    tracing::info!("Waiting for certificate signature by the ACME server.");
-    order
+    let cert_chain = order
         .finalize(&pkey)
         .await
-        .with_context(|| format!("Waiting for the certificate for {cert_domains} to be issued"))?;
-    tracing::info!("Downloading certificate.");
-    let cert_chain = order.certificate(&pkey).await?;
+        .with_context(|| format!("Obtaining the certificate for {cert_domains}"))?;
 
     // Write the key first: if writing the chain then fails, the old chain no
     // longer matches the key on disk, so the next run renews the certificate.
