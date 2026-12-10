@@ -7,7 +7,7 @@
 use clap::{Arg, ArgAction};
 use futures_util::future::join_all;
 use reqwest::Certificate;
-use std::{sync::Arc, time::Duration};
+use std::{io::IsTerminal, sync::Arc, time::Duration};
 
 use tracing_subscriber::prelude::*;
 
@@ -18,6 +18,24 @@ use agnos::main_logic::*;
 
 static ACME_URL_STAGING: &str = "https://acme-staging-v02.api.letsencrypt.org/directory";
 static ACME_URL: &str = "https://acme-v02.api.letsencrypt.org/directory";
+
+/// Whether to color the output, according to the `--color` and `--no-color`
+/// command line options.
+fn use_colors(cli_ops: &clap::ArgMatches) -> bool {
+    if cli_ops.get_flag("no-color") {
+        return false;
+    }
+    match cli_ops.get_one::<String>("color").unwrap().as_str() {
+        "always" => true,
+        "never" => false,
+        // Logs are written to stdout. Following https://no-color.org, an
+        // empty NO_COLOR is ignored.
+        _ => {
+            std::io::stdout().is_terminal()
+                && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
+        }
+    }
+}
 
 #[tokio::main]
 // #[instrument]
@@ -32,10 +50,24 @@ async fn main() -> anyhow::Result<()> {
                 .help("Path to the configuration file."),
         )
         .arg(
+            Arg::new("color")
+                .long("color")
+                .value_name("when")
+                .value_parser(["auto", "always", "never"])
+                .default_value("auto")
+                .help(
+                    "When to color the output. With 'auto', colors are used \
+                    if the output is a terminal and the NO_COLOR environment \
+                    variable is not set.",
+                ),
+        )
+        .arg(
+            // Kept for backward compatibility, same as `--color never`.
             Arg::new("no-color")
                 .long("no-color")
-                .help("Deactivates colors in output.")
-                .action(ArgAction::SetTrue),
+                .conflicts_with("color")
+                .action(ArgAction::SetTrue)
+                .hide(true),
         )
         .arg(
             Arg::new("debug")
@@ -141,7 +173,7 @@ async fn main() -> anyhow::Result<()> {
 
     tracing_subscriber::fmt()
         .with_env_filter(tracing_filter)
-        .with_ansi(!cli_ops.get_flag("no-color"))
+        .with_ansi(use_colors(&cli_ops))
         .finish()
         .with(tracing_error::ErrorLayer::default())
         .init();

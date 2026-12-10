@@ -6,6 +6,10 @@
 
 - `--quiet` (`-q`) flag, to only output warnings and errors, so that a
   successful run prints nothing.
+- `--color <auto|always|never>` option. The output is now only colored when it
+  is a terminal and the `NO_COLOR` environment variable is not set, unless
+  `--color always` is given. `--no-color` is still accepted, as a hidden alias
+  for `--color never`.
 
 ## 0.1.2 - 2026-12-04
 
