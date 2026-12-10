@@ -436,6 +436,8 @@ pub async fn process_config_certificate(
             let mut private_key_file: tokio::fs::File =
                 create_restricted_file(&config_cert.key_output_file)?;
             private_key_file.write_all(&pkey_pem).await?;
+            // tokio files write in the background: flush to get the errors.
+            private_key_file.flush().await?;
         }
     }
     tracing::info!(
@@ -449,6 +451,7 @@ pub async fn process_config_certificate(
             certificate_file.write_all(&c.to_pem()?).await?;
             certificate_file.write_all(b"\n").await?;
         }
+        certificate_file.flush().await?;
     }
     Ok(())
 }
