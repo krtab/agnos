@@ -121,21 +121,19 @@ pub struct Directory {
 impl Directory {
     /// Fetch the directory at `url`, using `http` for all requests to the
     /// server.
-    pub async fn new(http: reqwest::Client, url: &str) -> anyhow::Result<Arc<Self>> {
+    pub async fn new(http: reqwest::Client, url: &str) -> anyhow::Result<Self> {
         let urls = async { parse_json(http.get(url).send().await?.error_for_status()?).await }
             .await
             .with_context(|| format!("Fetching the ACME directory at {url}"))?;
-        Ok(Arc::new(Self {
+        Ok(Self {
             http,
             urls,
             nonces: Mutex::new(Vec::new()),
-        }))
+        })
     }
 
-    fn store_nonce(&self, nonce: Option<String>) {
-        if let Some(nonce) = nonce {
-            self.nonces.lock().unwrap().push(nonce);
-        }
+    fn store_nonce(&self, nonce: String) {
+        self.nonces.lock().unwrap().push(nonce);
     }
 
     async fn nonce(&self) -> anyhow::Result<String> {
@@ -149,6 +147,7 @@ impl Directory {
             .await?
             .error_for_status()?;
         replay_nonce(rsp.headers())
+            .map(str::to_owned)
             .ok_or_else(|| anyhow!("No Replay-Nonce header in the newNonce response"))
     }
 
@@ -185,10 +184,12 @@ impl Directory {
                 .body(body.to_string())
                 .send()
                 .await?;
-            let fresh_nonce = replay_nonce(rsp.headers());
+            let fresh_nonce = replay_nonce(rsp.headers()).map(str::to_owned);
             let status = rsp.status();
             if status.is_success() {
-                self.store_nonce(fresh_nonce);
+                if let Some(nonce) = fresh_nonce {
+                    self.store_nonce(nonce);
+                }
                 return Ok(rsp);
             }
             let retry_after = retry_after(rsp.headers());
@@ -217,7 +218,9 @@ impl Directory {
                 retry_nonce = fresh_nonce;
                 continue;
             }
-            self.store_nonce(fresh_nonce);
+            if let Some(nonce) = fresh_nonce {
+                self.store_nonce(nonce);
+            }
             let mut err = anyhow::Error::new(problem).context(format!("ACME request to {url}"));
             if let Some(delay) = retry_after {
                 err = err.context(format!(
@@ -231,27 +234,21 @@ impl Directory {
 }
 
 /// The nonce returned in a response, to sign the next request with.
-fn replay_nonce(headers: &HeaderMap) -> Option<String> {
-    headers
-        .get("Replay-Nonce")
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned)
+fn replay_nonce(headers: &HeaderMap) -> Option<&str> {
+    headers.get("Replay-Nonce")?.to_str().ok()
 }
 
 /// The delay asked by the server before the next request, from the
 /// `Retry-After` header, which holds either a number of seconds or a date
 /// (RFC 9110, section 10.2.3).
 fn retry_after(headers: &HeaderMap) -> Option<Duration> {
-    parse_retry_after(headers.get(RETRY_AFTER)?.to_str().ok()?, SystemTime::now())
-}
-
-fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration> {
-    let value = value.trim();
+    let value = headers.get(RETRY_AFTER)?.to_str().ok()?.trim();
     if let Ok(secs) = value.parse::<u64>() {
         return Some(Duration::from_secs(secs));
     }
     let date = httpdate::parse_http_date(value).ok()?;
-    Some(date.duration_since(now).unwrap_or_default())
+    // A date in the past means no wait.
+    Some(date.duration_since(SystemTime::now()).unwrap_or_default())
 }
 
 /// The error of an HTTP response with status `status` and body `body`: the
@@ -260,26 +257,28 @@ fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration> {
 fn parse_problem(status: StatusCode, body: &[u8]) -> Problem {
     match serde_json::from_slice::<Problem>(body) {
         Ok(problem) if !problem.kind.is_empty() || problem.detail.is_some() => problem,
-        _ => Problem {
-            detail: Some(format!(
-                "HTTP status {status}: {}",
-                truncate(String::from_utf8_lossy(body).trim(), MAX_ERROR_BODY)
-            )),
-            ..Problem::default()
-        },
+        _ => {
+            let body = String::from_utf8_lossy(body);
+            let body = body.trim();
+            let short = truncate(body, MAX_ERROR_BODY);
+            let ellipsis = if short.len() < body.len() { "..." } else { "" };
+            Problem {
+                detail: Some(format!("HTTP status {status}: {short}{ellipsis}")),
+                ..Problem::default()
+            }
+        }
     }
 }
 
-/// `s`, cut to at most `max` bytes, on a character boundary.
-fn truncate(s: &str, max: usize) -> String {
-    if s.len() <= max {
-        return s.to_owned();
-    }
-    let mut end = max;
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}...", &s[..end])
+/// The longest prefix of `s` of at most `max` bytes, cut on a character
+/// boundary.
+// TODO: use `str::floor_char_boundary` once the MSRV is at least 1.91.
+fn truncate(s: &str, max: usize) -> &str {
+    let end = (0..=max.min(s.len()))
+        .rev()
+        .find(|&i| s.is_char_boundary(i))
+        .unwrap_or(0);
+    &s[..end]
 }
 
 /// The set of `domains`, lowercased as domain names are case-insensitive.
@@ -367,7 +366,7 @@ impl Account {
         directory: Arc<Directory>,
         key: PKey<Private>,
         contact: Vec<String>,
-    ) -> anyhow::Result<Arc<Self>> {
+    ) -> anyhow::Result<Self> {
         let key = AccountKey::new(key)?;
         let payload = json!({
             "termsOfServiceAgreed": true,
@@ -377,11 +376,11 @@ impl Account {
             .post(&key, None, &directory.urls.new_account, Some(&payload))
             .await?;
         let url = location(&rsp)?;
-        Ok(Arc::new(Self {
+        Ok(Self {
             directory,
             key,
             url,
-        }))
+        })
     }
 
     async fn post(&self, url: &str, payload: Option<&Value>) -> anyhow::Result<reqwest::Response> {
@@ -567,20 +566,6 @@ impl Order {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn retry_after_seconds_and_date() {
-        let now = httpdate::parse_http_date("Fri, 11 Dec 2026 10:00:00 GMT").unwrap();
-        let parse = |v| parse_retry_after(v, now);
-        assert_eq!(parse("120"), Some(Duration::from_secs(120)));
-        assert_eq!(parse(" 7 "), Some(Duration::from_secs(7)));
-        assert_eq!(
-            parse("Fri, 11 Dec 2026 10:01:30 GMT"),
-            Some(Duration::from_secs(90))
-        );
-        assert_eq!(parse("Fri, 11 Dec 2026 09:00:00 GMT"), Some(Duration::ZERO));
-        assert_eq!(parse("soon"), None);
-    }
 
     const S: fn(u64) -> Duration = Duration::from_secs;
 

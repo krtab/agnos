@@ -211,7 +211,7 @@ async fn main() -> anyhow::Result<()> {
         let certif = Certificate::from_pem(&file_content)?;
         http_client_bldr = http_client_bldr.add_root_certificate(certif);
     }
-    let acme_dir = acme::Directory::new(http_client_bldr.build()?, &acme_url).await?;
+    let acme_dir = Arc::new(acme::Directory::new(http_client_bldr.build()?, &acme_url).await?);
     // See "Why challenge validations are synchronized" at the end of
     // `main_logic.rs`.
     let barriers = vec![Barrier::new(cli_ops.get_flag("no-wait")); config.accounts.len()];
