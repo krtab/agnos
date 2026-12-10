@@ -13,6 +13,7 @@ use openssl::{
 };
 use serde::Deserialize;
 use std::{net::SocketAddr, path::PathBuf};
+use uncased::Uncased;
 
 /// Entry-point of the module
 #[derive(Debug, Deserialize)]
@@ -111,7 +112,8 @@ impl std::fmt::Display for CertKeyType {
 pub struct Certificate {
     #[serde(default = "default_days")]
     pub renewal_days_advance: u32,
-    pub domains: Vec<String>,
+    /// Domain names are case-insensitive.
+    pub domains: Vec<Uncased<'static>>,
     pub fullchain_output_file: PathBuf,
     pub key_output_file: PathBuf,
     #[serde(default)]

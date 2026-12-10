@@ -6,10 +6,10 @@ use hickory_proto::rr::Name;
 use openssl::pkey::{HasPublic, PKey, PKeyRef, Private};
 use std::collections::HashSet;
 use std::io;
-use std::ops::Deref;
 use std::path::Path;
 use std::{sync::Arc, time::Duration};
 use tracing::{debug_span, instrument, Instrument};
+use uncased::{Uncased, UncasedStr};
 
 use anyhow::{anyhow, bail, Context};
 use sha2::Digest;
@@ -202,18 +202,23 @@ async fn chain_is_fresh(
             let mut need_renewal = false;
             let days = config_cert.renewal_days_advance;
             let today_plus_validity = openssl::asn1::Asn1Time::days_from_now(days)?;
-            let mut missing_certs: HashSet<&str> =
-                config_cert.domains.iter().map(Deref::deref).collect();
+            // ACME servers lowercase the domains in certificates, hence
+            // comparing them uncased.
+            let mut missing_certs: HashSet<&UncasedStr> = config_cert
+                .domains
+                .iter()
+                .map(Uncased::as_uncased_str)
+                .collect();
             for cert in chain {
                 for entry in cert.subject_name().entries() {
                     if let Ok(name) = entry.data().as_utf8() {
-                        missing_certs.remove(&name[..]);
+                        missing_certs.remove(UncasedStr::new(&name));
                     }
                 }
                 if let Some(alt_names) = cert.subject_alt_names() {
                     for entry in alt_names {
                         if let Some(name) = entry.dnsname() {
-                            missing_certs.remove(name);
+                            missing_certs.remove(UncasedStr::new(name));
                         }
                     }
                 }
@@ -292,9 +297,14 @@ pub async fn process_config_certificate(
     }
     tracing::debug!("Building order...");
     let mut order = acme2::OrderBuilder::new(account);
-    let cert_domains = config_cert.domains.join(", ");
+    let cert_domains = config_cert
+        .domains
+        .iter()
+        .map(|d| d.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
     for domain in config_cert.domains {
-        order.add_dns_identifier(domain);
+        order.add_dns_identifier(domain.into_string());
     }
     let order = order.build().await?;
 
