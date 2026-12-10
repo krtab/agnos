@@ -38,6 +38,7 @@ hickory-server = "0.26"
 hickory-proto = "0.26"
 async-trait = "0.1.57"
 anyhow = "1.0.69"
+uncased = { version = "0.9.10", features = ["with-serde-alloc"] }
 
 [dependencies.serde]
 features = ["derive"]
