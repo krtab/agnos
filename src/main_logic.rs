@@ -29,7 +29,7 @@ where
     }
     let mut open_opt = std::fs::OpenOptions::new();
     open_opt.write(true).create(true).truncate(true);
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         open_opt.mode(0o640);
